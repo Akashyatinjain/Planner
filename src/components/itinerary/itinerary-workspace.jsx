@@ -1,0 +1,1083 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { toast } from "sonner";
+import {
+  AlertTriangle,
+  Calendar,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Download,
+  ExternalLink,
+  FileDown,
+  GripVertical,
+  History,
+  Info,
+  Loader2,
+  Lock,
+  MapPin,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Share2,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Unlock,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { TripMap } from "@/components/maps/trip-map";
+import { WeatherWidget } from "@/components/weather/weather-widget";
+import { EmptyState } from "@/components/empty-state";
+import { detectItineraryConflicts } from "@/lib/ai/schemas";
+import { downloadItineraryPdf } from "@/lib/export-pdf";
+import { formatMoney } from "@/lib/money";
+import { useTripRealtime } from "@/lib/use-trip-realtime";
+import { cn } from "@/lib/utils";
+
+function SortableActivityCard({
+  activity,
+  allDays,
+  canEdit,
+  onEdit,
+  onDelete,
+  onToggleComplete,
+  onToggleLock,
+  onMoveToDay,
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: activity.id,
+    disabled: !canEdit,
+  });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={cn(
+        "group rounded-xl border border-border bg-background p-4 shadow-xs transition-shadow",
+        isDragging && "z-20 opacity-85 shadow-lg ring-2 ring-primary",
+        activity.isCompleted && "opacity-75"
+      )}
+    >
+      <div className="flex items-start gap-3">
+        {canEdit && (
+          <button
+            type="button"
+            {...attributes}
+            {...listeners}
+            aria-label="Drag to reorder activity"
+            className="mt-1 cursor-grab text-muted-foreground hover:text-foreground active:cursor-grabbing"
+          >
+            <GripVertical className="h-4 w-4" />
+          </button>
+        )}
+
+        <div className="min-w-0 flex-1 space-y-2">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant="outline" className="text-[10px]">
+                  {activity.timeSlot}
+                </Badge>
+                {activity.startTime && (
+                  <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                    <Clock className="h-3 w-3" />
+                    {activity.startTime}–{activity.endTime || ""} ({activity.durationMinutes}m)
+                  </span>
+                )}
+                <Badge
+                  variant={
+                    activity.verificationStatus === "VERIFIED"
+                      ? "success"
+                      : activity.verificationStatus === "UNAVAILABLE"
+                        ? "muted"
+                        : "accent"
+                  }
+                  className="text-[10px]"
+                >
+                  {activity.verificationStatus === "VERIFIED" ? (
+                    <ShieldCheck className="h-2.5 w-2.5" />
+                  ) : (
+                    <Info className="h-2.5 w-2.5" />
+                  )}
+                  {activity.verificationStatus}
+                </Badge>
+                {activity.isLocked && (
+                  <Badge variant="secondary" className="text-[10px]">
+                    <Lock className="h-2.5 w-2.5" />
+                    Locked
+                  </Badge>
+                )}
+              </div>
+
+              <h4
+                className={cn(
+                  "font-display text-base font-semibold text-foreground",
+                  activity.isCompleted && "line-through"
+                )}
+              >
+                {activity.title}
+              </h4>
+            </div>
+
+            <div className="text-right">
+              <div className="font-display text-sm font-bold text-primary">
+                {formatMoney(activity.estimatedCost, activity.currency)}
+              </div>
+              {activity.costBasis && (
+                <div className="text-[10px] text-muted-foreground">{activity.costBasis}</div>
+              )}
+            </div>
+          </div>
+
+          {activity.description && (
+            <p className="text-xs leading-relaxed text-muted-foreground">{activity.description}</p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <span className="flex items-center gap-1">
+              <MapPin className="h-3.5 w-3.5 text-primary" />
+              {activity.locationName}
+            </span>
+            {activity.transportationMode && (
+              <span>Mode: {activity.transportationMode.replace(/_/g, " ")}</span>
+            )}
+            {activity.distanceFromPrevKm > 0 && (
+              <span>
+                +{activity.distanceFromPrevKm} km ({activity.travelTimeFromPrevMin || 0} min)
+              </span>
+            )}
+            {activity.openingHours && <span>Hours: {activity.openingHours}</span>}
+          </div>
+
+          {activity.notes && (
+            <div className="rounded-lg bg-muted/60 px-3 py-2 text-xs text-foreground">
+              <strong>Note:</strong> {activity.notes}
+            </div>
+          )}
+
+          {/* Action toolbar */}
+          <div className="flex flex-col gap-2.5 border-t border-border/60 pt-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {canEdit && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={activity.isCompleted ? "secondary" : "ghost"}
+                    onClick={() => onToggleComplete(activity)}
+                    className="h-8 gap-1 px-2.5 text-xs"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {activity.isCompleted ? "Completed" : "Mark Done"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={activity.isLocked ? "secondary" : "ghost"}
+                    onClick={() => onToggleLock(activity)}
+                    className="h-8 gap-1 px-2.5 text-xs"
+                  >
+                    {activity.isLocked ? (
+                      <Lock className="h-3.5 w-3.5" />
+                    ) : (
+                      <Unlock className="h-3.5 w-3.5" />
+                    )}
+                    {activity.isLocked ? "Locked" : "Lock"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => onEdit(activity)}
+                    className="h-8 gap-1 px-2.5 text-xs"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => onDelete(activity)}
+                    aria-label="Delete activity"
+                    className="h-8 gap-1 px-2.5 text-xs text-destructive hover:text-destructive"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </>
+              )}
+
+              {activity.bookingUrl && (
+                <a
+                  href={activity.bookingUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-8 items-center gap-1 px-2 text-xs font-medium text-primary hover:underline"
+                >
+                  Website <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+
+            {canEdit && allDays.length > 1 && (
+              <Select
+                value={activity.dayId}
+                onValueChange={(targetDayId) => onMoveToDay(activity, targetDayId)}
+              >
+                <SelectTrigger className="h-8 min-h-[34px] w-full text-xs sm:w-28">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {allDays.map((d) => (
+                    <SelectItem key={d.id} value={d.id}>
+                      Day {d.dayNumber}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ItineraryWorkspace({ trip, initialDays, canEdit, currentUser }) {
+  const router = useRouter();
+  const [days, setDays] = useState(initialDays);
+  const [expandedDays, setExpandedDays] = useState(() =>
+    new Set(initialDays.map((d) => d.dayNumber))
+  );
+  const [selectedMapDay, setSelectedMapDay] = useState(null);
+  const [generating, setGenerating] = useState(false);
+  const [regeneratingDay, setRegeneratingDay] = useState(null);
+
+  // Dialog states
+  const [activityModalOpen, setActivityModalOpen] = useState(false);
+  const [editingActivity, setEditingActivity] = useState(null);
+  const [targetDayId, setTargetDayId] = useState(initialDays[0]?.id || "");
+  const [formState, setFormState] = useState({
+    title: "",
+    locationName: "",
+    description: "",
+    startTime: "10:00",
+    endTime: "11:30",
+    durationMinutes: 90,
+    estimatedCost: 0,
+    transportationMode: "WALKING",
+    notes: "",
+  });
+  const [savingActivity, setSavingActivity] = useState(false);
+
+  // Versions & Share
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [versions, setVersions] = useState([]);
+  const [loadingVersions, setLoadingVersions] = useState(false);
+
+  const { onlineMembers } = useTripRealtime(trip.id, currentUser, (eventName) => {
+    if (eventName === "itinerary.updated") {
+      toast.info("A collaborator updated the itinerary — refreshing.");
+      router.refresh();
+    }
+  });
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+
+  const conflicts = useMemo(
+    () => detectItineraryConflicts(days, Number(trip.totalBudget)),
+    [days, trip.totalBudget]
+  );
+
+  function toggleDay(dayNumber) {
+    setExpandedDays((prev) => {
+      const next = new Set(prev);
+      if (next.has(dayNumber)) next.delete(dayNumber);
+      else next.add(dayNumber);
+      return next;
+    });
+  }
+
+  async function handleGenerateFull() {
+    setGenerating(true);
+    try {
+      const res = await fetch(`/api/trips/${trip.id}/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        toast.error(json.error || "Failed to generate itinerary.");
+        return;
+      }
+      setDays(
+        json.data.days.map((d) => ({
+          ...d,
+          estimatedCost: Number(d.estimatedCost),
+          activities: d.activities.map((a) => ({
+            ...a,
+            estimatedCost: Number(a.estimatedCost),
+          })),
+        }))
+      );
+      setExpandedDays(new Set(json.data.days.map((d) => d.dayNumber)));
+      toast.success("Itinerary generated!");
+      router.refresh();
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function handleRegenerateDay(dayNumber) {
+    setRegeneratingDay(dayNumber);
+    try {
+      const res = await fetch(`/api/trips/${trip.id}/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dayNumber }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        toast.error(json.error || `Could not regenerate Day ${dayNumber}.`);
+        return;
+      }
+      toast.success(`Day ${dayNumber} regenerated!`);
+      router.refresh();
+    } finally {
+      setRegeneratingDay(null);
+    }
+  }
+
+  function openAddModal(dayId) {
+    setEditingActivity(null);
+    setTargetDayId(dayId);
+    setFormState({
+      title: "",
+      locationName: trip.destinationName,
+      description: "",
+      startTime: "10:00",
+      endTime: "11:30",
+      durationMinutes: 90,
+      estimatedCost: 0,
+      transportationMode: "WALKING",
+      notes: "",
+    });
+    setActivityModalOpen(true);
+  }
+
+  function openEditModal(activity) {
+    setEditingActivity(activity);
+    setTargetDayId(activity.dayId);
+    setFormState({
+      title: activity.title,
+      locationName: activity.locationName,
+      description: activity.description || "",
+      startTime: activity.startTime || "10:00",
+      endTime: activity.endTime || "11:30",
+      durationMinutes: activity.durationMinutes || 90,
+      estimatedCost: Number(activity.estimatedCost || 0),
+      transportationMode: activity.transportationMode || "WALKING",
+      notes: activity.notes || "",
+    });
+    setActivityModalOpen(true);
+  }
+
+  async function saveActivityForm(e) {
+    e.preventDefault();
+    setSavingActivity(true);
+    try {
+      if (editingActivity) {
+        const res = await fetch(`/api/trips/${trip.id}/activities/${editingActivity.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...formState,
+            durationMinutes: Number(formState.durationMinutes),
+            estimatedCost: Number(formState.estimatedCost),
+            expectedVersion: editingActivity.version,
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          toast.error(json.error || "Update failed.");
+          return;
+        }
+        const updated = json.data.activity;
+        setDays((prev) =>
+          prev.map((d) => ({
+            ...d,
+            activities: d.activities.map((a) => (a.id === updated.id ? updated : a)),
+          }))
+        );
+        toast.success("Activity updated!");
+      } else {
+        const res = await fetch(`/api/trips/${trip.id}/activities`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            dayId: targetDayId,
+            ...formState,
+            durationMinutes: Number(formState.durationMinutes),
+            estimatedCost: Number(formState.estimatedCost),
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          toast.error(json.error || "Could not add activity.");
+          return;
+        }
+        const created = json.data.activity;
+        setDays((prev) =>
+          prev.map((d) =>
+            d.id === targetDayId ? { ...d, activities: [...d.activities, created] } : d
+          )
+        );
+        toast.success("Activity added!");
+      }
+      setActivityModalOpen(false);
+      router.refresh();
+    } finally {
+      setSavingActivity(false);
+    }
+  }
+
+  async function handleToggleComplete(activity) {
+    const prevDays = days;
+    setDays((curr) =>
+      curr.map((d) => ({
+        ...d,
+        activities: d.activities.map((a) =>
+          a.id === activity.id ? { ...a, isCompleted: !a.isCompleted } : a
+        ),
+      }))
+    );
+
+    const res = await fetch(`/api/trips/${trip.id}/activities/${activity.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isCompleted: !activity.isCompleted }),
+    });
+    if (!res.ok) {
+      setDays(prevDays);
+      toast.error("Failed to update status.");
+    }
+  }
+
+  async function handleToggleLock(activity) {
+    const prevDays = days;
+    setDays((curr) =>
+      curr.map((d) => ({
+        ...d,
+        activities: d.activities.map((a) =>
+          a.id === activity.id ? { ...a, isLocked: !a.isLocked } : a
+        ),
+      }))
+    );
+
+    const res = await fetch(`/api/trips/${trip.id}/activities/${activity.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isLocked: !activity.isLocked }),
+    });
+    if (!res.ok) {
+      setDays(prevDays);
+      toast.error("Failed to toggle lock.");
+    } else {
+      toast.success(!activity.isLocked ? "Activity locked from auto-reorder" : "Activity unlocked");
+    }
+  }
+
+  async function handleDeleteActivity(activity) {
+    if (!window.confirm(`Remove "${activity.title}"?`)) return;
+    const prevDays = days;
+    setDays((curr) =>
+      curr.map((d) => ({
+        ...d,
+        activities: d.activities.filter((a) => a.id !== activity.id),
+      }))
+    );
+
+    const res = await fetch(`/api/trips/${trip.id}/activities/${activity.id}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      setDays(prevDays);
+      toast.error("Could not delete activity.");
+    } else {
+      toast.success("Activity removed.");
+      router.refresh();
+    }
+  }
+
+  async function handleMoveToDay(activity, newDayId) {
+    if (activity.dayId === newDayId) return;
+    const prevDays = days;
+    const targetDay = days.find((d) => d.id === newDayId);
+    if (!targetDay) return;
+
+    setDays((curr) =>
+      curr.map((d) => {
+        if (d.id === activity.dayId) {
+          return { ...d, activities: d.activities.filter((a) => a.id !== activity.id) };
+        }
+        if (d.id === newDayId) {
+          return {
+            ...d,
+            activities: [...d.activities, { ...activity, dayId: newDayId }],
+          };
+        }
+        return d;
+      })
+    );
+
+    const res = await fetch(`/api/trips/${trip.id}/activities/reorder`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        updates: [
+          {
+            id: activity.id,
+            dayId: newDayId,
+            sortOrder: targetDay.activities.length,
+          },
+        ],
+      }),
+    });
+
+    if (!res.ok) {
+      setDays(prevDays);
+      toast.error("Could not move activity.");
+    } else {
+      toast.success(`Moved to Day ${targetDay.dayNumber}`);
+      router.refresh();
+    }
+  }
+
+  async function handleDragEnd(dayId, event) {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+
+    const day = days.find((d) => d.id === dayId);
+    if (!day) return;
+
+    const oldIndex = day.activities.findIndex((a) => a.id === active.id);
+    const newIndex = day.activities.findIndex((a) => a.id === over.id);
+    if (oldIndex === -1 || newIndex === -1) return;
+
+    const reordered = arrayMove(day.activities, oldIndex, newIndex).map((a, idx) => ({
+      ...a,
+      sortOrder: idx,
+    }));
+
+    const prevDays = days;
+    setDays((curr) =>
+      curr.map((d) => (d.id === dayId ? { ...d, activities: reordered } : d))
+    );
+
+    const res = await fetch(`/api/trips/${trip.id}/activities/reorder`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        updates: reordered.map((a, idx) => ({
+          id: a.id,
+          dayId,
+          sortOrder: idx,
+        })),
+      }),
+    });
+
+    if (!res.ok) {
+      setDays(prevDays);
+      toast.error("Failed to persist new order.");
+    }
+  }
+
+  async function openVersionsDialog() {
+    setVersionsOpen(true);
+    setLoadingVersions(true);
+    try {
+      const res = await fetch(`/api/trips/${trip.id}/versions`);
+      const json = await res.json();
+      setVersions(json?.data?.versions || []);
+    } finally {
+      setLoadingVersions(false);
+    }
+  }
+
+  async function handleRestoreVersion(versionId) {
+    const res = await fetch(`/api/trips/${trip.id}/versions/${versionId}/restore`, {
+      method: "POST",
+    });
+    if (!res.ok) {
+      toast.error("Could not restore itinerary snapshot.");
+      return;
+    }
+    toast.success("Itinerary restored!");
+    setVersionsOpen(false);
+    router.refresh();
+  }
+
+  async function handleQuickShare() {
+    const res = await fetch(`/api/trips/${trip.id}/share`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      toast.error(json.error || "Could not create share link.");
+      return;
+    }
+    const url = `${window.location.origin}/share/${json.data.shareToken}`;
+    await navigator.clipboard.writeText(url);
+    toast.success("Read-only itinerary link copied to clipboard!");
+  }
+
+  const timelinePanel = (
+    <div className="space-y-4">
+      {/* Conflicts Banner */}
+      {conflicts.length > 0 && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 space-y-1 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          <div className="flex items-center gap-1.5 font-semibold">
+            <AlertTriangle className="h-4 w-4" />
+            Schedule &amp; Budget Checks ({conflicts.length})
+          </div>
+          {conflicts.map((c, idx) => (
+            <p key={idx}>• {c.message}</p>
+          ))}
+        </div>
+      )}
+
+      {days.length === 0 ? (
+        <EmptyState
+          icon={Sparkles}
+          title="No itinerary generated yet"
+          description="Generate a personalized day-wise schedule grounded in Geoapify places and weather forecasts."
+          action={
+            canEdit && (
+              <Button onClick={handleGenerateFull} disabled={generating} className="gap-2">
+                {generating ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkles className="h-4 w-4" />
+                )}
+                Generate AI Itinerary
+              </Button>
+            )
+          }
+        />
+      ) : (
+        days.map((day) => {
+          const isExpanded = expandedDays.has(day.dayNumber);
+          return (
+            <div key={day.id} className="rounded-2xl border border-border/80 bg-card shadow-soft">
+              <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between">
+                <button
+                  type="button"
+                  onClick={() => toggleDay(day.dayNumber)}
+                  className="flex flex-1 items-start gap-2.5 text-left sm:items-center"
+                >
+                  {isExpanded ? (
+                    <ChevronUp className="h-4 w-4 text-muted-foreground" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                  )}
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-display text-base font-bold">
+                        Day {day.dayNumber}: {day.title}
+                      </span>
+                      {day.isOptimized && <Badge variant="success">Optimized</Badge>}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {new Date(day.date).toLocaleDateString("en-US", {
+                        weekday: "short",
+                        month: "short",
+                        day: "numeric",
+                      })}{" "}
+                      • Est. {formatMoney(day.estimatedCost, trip.currency)} •{" "}
+                      {day.activities.length} stops
+                    </p>
+                  </div>
+                </button>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={selectedMapDay === day.dayNumber ? "secondary" : "ghost"}
+                    onClick={() =>
+                      setSelectedMapDay((prev) =>
+                        prev === day.dayNumber ? null : day.dayNumber
+                      )
+                    }
+                    className="h-8 text-xs"
+                  >
+                    Map
+                  </Button>
+                  {canEdit && (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openAddModal(day.id)}
+                        className="h-8 gap-1 text-xs"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => handleRegenerateDay(day.dayNumber)}
+                        disabled={regeneratingDay === day.dayNumber}
+                        className="h-8 gap-1 text-xs"
+                      >
+                        {regeneratingDay === day.dayNumber ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        Regen Day
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {isExpanded && (
+                <div className="space-y-3 p-4">
+                  <DndContext
+                    sensors={sensors}
+                    collisionDetection={closestCenter}
+                    onDragEnd={(event) => handleDragEnd(day.id, event)}
+                  >
+                    <SortableContext
+                      items={day.activities.map((a) => a.id)}
+                      strategy={verticalListSortingStrategy}
+                    >
+                      {day.activities.map((act) => (
+                        <SortableActivityCard
+                          key={act.id}
+                          activity={act}
+                          allDays={days}
+                          canEdit={canEdit}
+                          onEdit={openEditModal}
+                          onDelete={handleDeleteActivity}
+                          onToggleComplete={handleToggleComplete}
+                          onToggleLock={handleToggleLock}
+                          onMoveToDay={handleMoveToDay}
+                        />
+                      ))}
+                    </SortableContext>
+                  </DndContext>
+                </div>
+              )}
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+
+  const mapPanel = (
+    <div className="space-y-4 lg:sticky lg:top-24">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-medium text-muted-foreground">
+          {selectedMapDay ? `Showing Day ${selectedMapDay} stops` : "Showing all itinerary days"}
+        </span>
+        {selectedMapDay && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => setSelectedMapDay(null)}
+            className="h-7 text-xs"
+          >
+            Show All Days
+          </Button>
+        )}
+      </div>
+      <TripMap
+        destinationLat={trip.destinationLat}
+        destinationLng={trip.destinationLng}
+        destinationName={trip.destinationName}
+        days={days}
+        selectedDayNumber={selectedMapDay}
+        heightClass="h-[340px] sm:h-[420px] lg:h-[460px]"
+      />
+      <WeatherWidget tripId={trip.id} />
+    </div>
+  );
+
+  return (
+    <div className="space-y-5">
+      {/* Top Action Toolbar */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-border/80 bg-card p-3.5 shadow-soft sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          {canEdit && days.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleGenerateFull}
+              disabled={generating}
+              className="flex-1 gap-1.5 sm:flex-none"
+            >
+              {generating ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4" />
+              )}
+              Regenerate All
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={openVersionsDialog}
+            className="flex-1 gap-1.5 sm:flex-none"
+          >
+            <History className="h-4 w-4" />
+            Versions
+          </Button>
+          {onlineMembers.length > 0 && (
+            <Badge variant="success" className="gap-1">
+              {onlineMembers.length} live online
+            </Badge>
+          )}
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => downloadItineraryPdf(trip, days)}
+            className="gap-1.5"
+          >
+            <FileDown className="h-4 w-4" />
+            PDF
+          </Button>
+          <Button type="button" size="sm" variant="outline" asChild className="gap-1.5">
+            <a href={`/api/trips/${trip.id}/export/ics`} download>
+              <Calendar className="h-4 w-4" />
+              .ICS
+            </a>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={handleQuickShare}
+            className="gap-1.5"
+          >
+            <Share2 className="h-4 w-4" />
+            Share
+          </Button>
+        </div>
+      </div>
+
+      {/* Desktop Split Screen */}
+      <div className="hidden gap-6 lg:grid lg:grid-cols-12">
+        <div className="lg:col-span-7">{timelinePanel}</div>
+        <div className="lg:col-span-5">{mapPanel}</div>
+      </div>
+
+      {/* Mobile Tabs */}
+      <div className="lg:hidden">
+        <Tabs defaultValue="itinerary">
+          <TabsList className="grid w-full grid-cols-2">
+            <TabsTrigger value="itinerary">Itinerary</TabsTrigger>
+            <TabsTrigger value="map">Map &amp; Weather</TabsTrigger>
+          </TabsList>
+          <TabsContent value="itinerary">{timelinePanel}</TabsContent>
+          <TabsContent value="map">{mapPanel}</TabsContent>
+        </Tabs>
+      </div>
+
+      {/* Add / Edit Activity Dialog */}
+      <Dialog open={activityModalOpen} onOpenChange={setActivityModalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {editingActivity ? "Edit Activity" : "Add Custom Activity"}
+            </DialogTitle>
+            <DialogDescription>
+              Schedule details update day costs and conflict checks automatically.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={saveActivityForm} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="actTitle">Title *</Label>
+              <Input
+                id="actTitle"
+                value={formState.title}
+                onChange={(e) => setFormState((s) => ({ ...s, title: e.target.value }))}
+                required
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="actLocation">Location *</Label>
+              <Input
+                id="actLocation"
+                value={formState.locationName}
+                onChange={(e) => setFormState((s) => ({ ...s, locationName: e.target.value }))}
+                required
+              />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="actStart">Start</Label>
+                <Input
+                  id="actStart"
+                  type="time"
+                  value={formState.startTime}
+                  onChange={(e) => setFormState((s) => ({ ...s, startTime: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="actEnd">End</Label>
+                <Input
+                  id="actEnd"
+                  type="time"
+                  value={formState.endTime}
+                  onChange={(e) => setFormState((s) => ({ ...s, endTime: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="actCost">Cost ({trip.currency})</Label>
+                <Input
+                  id="actCost"
+                  type="number"
+                  min="0"
+                  value={formState.estimatedCost}
+                  onChange={(e) =>
+                    setFormState((s) => ({ ...s, estimatedCost: Number(e.target.value) || 0 }))
+                  }
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="actNotes">Personal Notes</Label>
+              <Textarea
+                id="actNotes"
+                rows={2}
+                value={formState.notes}
+                onChange={(e) => setFormState((s) => ({ ...s, notes: e.target.value }))}
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setActivityModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={savingActivity}>
+                {savingActivity ? "Saving..." : "Save Activity"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Version History Dialog */}
+      <Dialog open={versionsOpen} onOpenChange={setVersionsOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Itinerary Version History</DialogTitle>
+            <DialogDescription>
+              Restore an earlier snapshot captured before AI regeneration.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-72 space-y-2 overflow-y-auto">
+            {loadingVersions ? (
+              <p className="py-6 text-center text-sm text-muted-foreground">Loading versions...</p>
+            ) : versions.length === 0 ? (
+              <p className="py-6 text-center text-sm text-muted-foreground">
+                No prior itinerary snapshots recorded yet.
+              </p>
+            ) : (
+              versions.map((v) => (
+                <div
+                  key={v.id}
+                  className="flex items-center justify-between rounded-xl border border-border p-3 text-sm"
+                >
+                  <div>
+                    <div className="font-semibold">
+                      v{v.versionNumber} — {v.label}
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      {new Date(v.createdAt).toLocaleString()}
+                    </div>
+                  </div>
+                  {canEdit && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleRestoreVersion(v.id)}
+                      className="gap-1"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Restore
+                    </Button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

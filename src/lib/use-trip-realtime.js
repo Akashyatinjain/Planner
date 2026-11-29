@@ -1,0 +1,96 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  BaseRealtime,
+  FetchRequest,
+  RealtimePresence,
+  WebSocketTransport,
+} from "ably/modular";
+
+/**
+ * Subscribe to private trip real-time updates & member presence via Ably.
+ * Gracefully degrades to idle when ABLY_API_KEY is not configured.
+ */
+export function useTripRealtime(tripId, currentUser, onEvent) {
+  const [onlineMembers, setOnlineMembers] = useState([]);
+  const [connected, setConnected] = useState(false);
+
+  useEffect(() => {
+    if (!tripId || !currentUser?.id) return;
+    let client = null;
+    let channel = null;
+    let active = true;
+
+    async function init() {
+      try {
+        const probe = await fetch(`/api/ably/auth?tripId=${encodeURIComponent(tripId)}`);
+        if (!probe.ok) return;
+
+        client = new BaseRealtime({
+          authUrl: `/api/ably/auth?tripId=${encodeURIComponent(tripId)}`,
+          clientId: currentUser.id,
+          plugins: {
+            WebSocketTransport,
+            FetchRequest,
+            RealtimePresence,
+          },
+        });
+
+        client.connection.on("connected", () => {
+          if (active) setConnected(true);
+        });
+
+        channel = client.channels.get(`trip:${tripId}`);
+
+        await channel.presence.enter({
+          name: currentUser.name || "Collaborator",
+          image: currentUser.image || null,
+        });
+
+        const refreshPresence = async () => {
+          try {
+            const members = await channel.presence.get();
+            if (active) {
+              setOnlineMembers(
+                members.map((m) => ({
+                  clientId: m.clientId,
+                  name: m.data?.name || "Traveller",
+                  image: m.data?.image || null,
+                }))
+              );
+            }
+          } catch {
+            // Ignore presence error
+          }
+        };
+
+        channel.presence.subscribe(["enter", "leave", "update"], refreshPresence);
+        refreshPresence();
+
+        channel.subscribe((msg) => {
+          if (msg.data?.actorId !== currentUser.id && onEvent) {
+            onEvent(msg.name, msg.data);
+          }
+        });
+      } catch {
+        // Real-time optional fallback
+      }
+    }
+
+    init();
+
+    return () => {
+      active = false;
+      try {
+        if (channel) channel.presence.leave().catch(() => {});
+        if (client) client.close();
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tripId, currentUser?.id]);
+
+  return { onlineMembers, connected };
+}

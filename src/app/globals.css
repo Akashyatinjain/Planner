@@ -1,0 +1,113 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 210 38% 98%; /* #F8FAFC with subtle cool sky-emerald hint */
+    --foreground: 222 47% 11%; /* #0F172A */
+    --card: 0 0% 100%; /* #FFFFFF */
+    --card-foreground: 222 47% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+    --muted: 210 28% 94%;
+    --muted-foreground: 215 16% 45%; /* #64748B */
+    --border: 214 30% 90%; /* #E2E8F0 */
+    --input: 214 28% 88%;
+    --ring: 161 94% 24%; /* #047857 */
+    --radius: 0.75rem;
+  }
+
+  .dark {
+    --background: 222 47% 10%; /* #0F172A */
+    --foreground: 210 40% 98%;
+    --card: 217 33% 15%; /* #1E293B */
+    --card-foreground: 210 40% 98%;
+    --popover: 217 33% 16%;
+    --popover-foreground: 210 40% 98%;
+    --muted: 217 30% 21%;
+    --muted-foreground: 215 20% 68%;
+    --border: 217 24% 25%;
+    --input: 217 24% 26%;
+    --ring: 160 72% 40%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply overflow-x-hidden bg-background text-foreground antialiased selection:bg-primary/15 selection:text-primary;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-display tracking-tight;
+  }
+}
+
+/* Tabular numbers for financial metrics, dates, distances, and timers */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Accessible focus outlines */
+@layer base {
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-primary;
+  }
+}
+
+/* Subtle dot-grid surface texture for workspace headers */
+.bg-atlas-grid {
+  background-image: radial-gradient(rgba(4, 120, 87, 0.08) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.dark .bg-atlas-grid {
+  background-image: radial-gradient(rgba(16, 185, 129, 0.11) 1px, transparent 1px);
+}
+
+/* Hide scrollbars cleanly for horizontal pill strips on mobile */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Clean custom scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply rounded-full bg-slate-300/80 dark:bg-slate-700/80;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-slate-400 dark:bg-slate-600;
+}
+
+/* MapLibre popup theming */
+.maplibregl-popup-content {
+  @apply rounded-xl border border-border bg-card p-3 text-card-foreground shadow-elevated !important;
+}
+
+.dark .maplibregl-popup-tip {
+  border-top-color: #1e293b !important;
+}
