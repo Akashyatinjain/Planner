@@ -14,6 +14,15 @@ const getInitialDates = () => {
   };
 };
 
+const defaultAllocation = () => ({
+  accommodationPct: 35,
+  foodPct: 20,
+  transportPct: 20,
+  activitiesPct: 15,
+  shoppingPct: 5,
+  emergencyPct: 5,
+});
+
 const defaultForm = () => {
   const { startDate, endDate } = getInitialDates();
   return {
@@ -45,6 +54,7 @@ const defaultForm = () => {
     travelStyle: "STANDARD",
     includesTransport: false,
     includesAccommodation: true,
+    allocationPrefs: defaultAllocation(),
 
     interests: ["Nature", "Local food", "Culture"],
     transportModes: ["PUBLIC_TRANSPORT", "WALKING"],
@@ -57,6 +67,8 @@ const defaultForm = () => {
     placesToAvoid: [],
     maxDailyTravelMinutes: 120,
     preferredWakeTime: "08:00",
+    preferredEndTime: "21:30",
+    existingReservations: [],
     additionalInstructions: "",
   };
 };
@@ -67,13 +79,75 @@ export const useWizardStore = create(
       step: 1,
       form: defaultForm(),
       draftTripId: null,
+      draftVersion: 1,
 
-      setStep: (step) => set({ step: Math.max(1, Math.min(8, step)) }),
+      setStep: (step) => set({ step: Math.max(1, Math.min(5, step)) }),
       updateForm: (patch) =>
         set((state) => ({
           form: { ...state.form, ...patch },
         })),
-      setDraftTripId: (draftTripId) => set({ draftTripId }),
+      setDraftMeta: (draftTripId, draftVersion = 1) => set({ draftTripId, draftVersion }),
+      loadServerDraft: (trip) =>
+        set(() => {
+          if (!trip) return {};
+          return {
+            draftTripId: trip.id,
+            draftVersion: trip.version || 1,
+            step: 1,
+            form: {
+              ...defaultForm(),
+              title: trip.title || "",
+              originName: trip.originName || "",
+              originLat: trip.originLat ?? null,
+              originLng: trip.originLng ?? null,
+              destinationName: trip.destinationName || "",
+              destinationCountry: trip.destinationCountry || "",
+              destinationCity: trip.destinationCity || "",
+              destinationLat: trip.destinationLat ?? null,
+              destinationLng: trip.destinationLng ?? null,
+              additionalDestinations: Array.isArray(trip.additionalDestinations)
+                ? trip.additionalDestinations
+                : [],
+              isRoundTrip: trip.isRoundTrip ?? true,
+              startDate: trip.localStartDate || String(trip.startDate).slice(0, 10),
+              endDate: trip.localEndDate || String(trip.endDate).slice(0, 10),
+              flexibleDates: trip.flexibleDates ?? false,
+              arrivalTime: trip.arrivalTime || "",
+              departureTime: trip.departureTime || "",
+              travellerType: trip.travellerType || "COUPLE",
+              adultsCount: trip.adultsCount ?? 1,
+              childrenCount: trip.childrenCount ?? 0,
+              totalBudget: Number(trip.totalBudget || 30000),
+              currency: trip.currency || "INR",
+              isPerPersonBudget: trip.isPerPersonBudget ?? false,
+              travelStyle: trip.travelStyle || "STANDARD",
+              includesTransport: trip.includesTransport ?? false,
+              includesAccommodation: trip.includesAccommodation ?? true,
+              allocationPrefs:
+                trip.allocationPrefs && Object.keys(trip.allocationPrefs).length > 0
+                  ? { ...defaultAllocation(), ...trip.allocationPrefs }
+                  : defaultAllocation(),
+              interests: trip.interests || [],
+              transportModes: trip.transportModes || [],
+              accommodationPrefs: trip.accommodationPrefs || [],
+              pace: trip.pace || "BALANCED",
+              accessibilityNeeds: trip.accessibilityNeeds || "",
+              dietaryPrefs: trip.dietaryPrefs || [],
+              mustVisit: trip.mustVisit || [],
+              placesToAvoid: trip.placesToAvoid || [],
+              maxDailyTravelMinutes: trip.maxDailyTravelMinutes ?? 120,
+              preferredWakeTime: trip.preferredWakeTime || "08:00",
+              existingReservations: (trip.reservations || []).map((r) => ({
+                entityType: r.entityType || "ACCOMMODATION",
+                title: r.title,
+                provider: r.provider || "",
+                confirmationCode: r.confirmationCode || "",
+                notes: r.detailsJson?.notes || "",
+              })),
+              additionalInstructions: trip.additionalInstructions || "",
+            },
+          };
+        }),
       prefillFromParams: (params) =>
         set((state) => {
           const updates = {};
@@ -91,7 +165,8 @@ export const useWizardStore = create(
           }
           return { form: { ...state.form, ...updates } };
         }),
-      resetWizard: () => set({ step: 1, form: defaultForm(), draftTripId: null }),
+      resetWizard: () =>
+        set({ step: 1, form: defaultForm(), draftTripId: null, draftVersion: 1 }),
     }),
     {
       name: "tripcraft-wizard-draft",

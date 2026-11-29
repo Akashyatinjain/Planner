@@ -5,7 +5,9 @@ export default function PublicLayout({ children }) {
   return (
     <div className="flex min-h-screen flex-col">
       <PublicNavbar />
-      <main className="flex-1">{children}</main>
+      <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none">
+        {children}
+      </main>
       <PublicFooter />
     </div>
   );

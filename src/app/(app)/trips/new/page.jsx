@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
+import { tripService } from "@/server/services/trip.service";
 import { TripWizard } from "@/components/wizard/trip-wizard";
 
 export const metadata = {
@@ -19,9 +20,20 @@ export default async function NewTripPage({ searchParams }) {
   if (sp?.travellers) prefillParams.travellers = sp.travellers;
   if (sp?.budget) prefillParams.budget = sp.budget;
 
+  let initialDraft = null;
+  if (sp?.draftTripId) {
+    try {
+      const res = await tripService.getTrip(sp.draftTripId, user.id);
+      initialDraft = res?.trip || null;
+    } catch {
+      initialDraft = null;
+    }
+  }
+
   return (
     <TripWizard
       prefillParams={prefillParams}
+      initialDraft={initialDraft}
       userDefaults={{
         preferredCurrency: user.preferredCurrency,
         homeCity: user.homeCity,

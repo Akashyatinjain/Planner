@@ -1,0 +1,502 @@
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/db";
+import { ConflictError, NotFoundError } from "@/lib/errors";
+import { recordAuditLog } from "@/lib/audit";
+import { publishTripEvent } from "@/lib/realtime";
+import { roundMoney, sumMoney } from "@/lib/money";
+import { resolveTimeSlot } from "@/lib/ai/schemas";
+import { jobRepository } from "@/server/repositories/job.repository";
+import { itineraryRepository } from "@/server/repositories/itinerary.repository";
+import { majorToMinor } from "@/server/repositories/base";
+import { verifyAndFetchTravelData } from "./place-verifier";
+import { selectAndClusterCandidates } from "./candidate-selector";
+import { optimizeClusterRoute } from "./route-optimizer";
+import { resolveDayLocalDate, scheduleDayTimeline } from "./time-scheduler";
+import { validateAndRepairItinerary } from "./constraint-solver";
+import { personalizeItineraryWithAi } from "@/server/integrations/ai/personalizer";
+import { getRegionalTravelAdvisories } from "@/server/integrations/transport/transport.service";
+
+async function checkCancelled(jobId) {
+  if (!jobId) return false;
+  return jobRepository.isCancelled(jobId);
+}
+
+/**
+ * Execute the full 9-Phase Hybrid Planning Pipeline for a trip (or a single target day).
+ * Handles destination verification, place verification, spatial clustering, route matrix
+ * optimization, IANA timeline scheduling, minor-unit budget calculation, controlled AI
+ * personalization, hard constraint validation & bounded repair, and atomic transaction commit.
+ */
+export async function runItineraryGeneration({
+  tripId,
+  userId,
+  jobId = null,
+  targetDayNumber = null,
+  proposalId = null,
+}) {
+  const startedAt = Date.now();
+  const trip = await prisma.trip.findUnique({
+    where: { id: tripId },
+    include: {
+      days: {
+        orderBy: { dayNumber: "asc" },
+        include: { activities: { orderBy: { sortOrder: "asc" } } },
+      },
+      reservations: true,
+    },
+  });
+
+  if (!trip) {
+    throw new NotFoundError("Trip not found.");
+  }
+
+  // Stage 1: FETCHING_DATA
+  if (jobId) await jobRepository.updateStage(jobId, "FETCHING_DATA");
+  const fetched = await verifyAndFetchTravelData({ trip, userId });
+  if (await checkCancelled(jobId)) return { cancelled: true };
+
+  // Stage 2: VERIFYING_PLACES & Clustering (Phases C & D)
+  if (jobId) await jobRepository.updateStage(jobId, "VERIFYING_PLACES");
+  const enrichedTrip = {
+    ...trip,
+    destinationLat: fetched.destination.resolvedLat ?? trip.destinationLat,
+    destinationLng: fetched.destination.resolvedLng ?? trip.destinationLng,
+    destinationCountry: fetched.destination.resolvedCountry ?? trip.destinationCountry,
+    destinationCity: fetched.destination.resolvedCity ?? trip.destinationCity,
+    timezone: fetched.destination.timezone || trip.timezone,
+  };
+
+  const maxPerDay = trip.pace === "RELAXED" ? 3 : trip.pace === "PACKED" ? 5 : 4;
+  const clustered = selectAndClusterCandidates({
+    candidates: fetched.candidates,
+    trip: enrichedTrip,
+    daysCount: trip.durationDays,
+    maxPerDay,
+  });
+  if (await checkCancelled(jobId)) return { cancelled: true };
+
+  const advisories = getRegionalTravelAdvisories({
+    destination: trip.destinationName,
+    startDate: trip.startDate,
+  });
+
+  // Stage 3: GENERATING (Phase H: Controlled AI Personalization referencing verified candidates)
+  if (jobId) await jobRepository.updateStage(jobId, "GENERATING");
+  const aiPersonalization = await personalizeItineraryWithAi({
+    trip: enrichedTrip,
+    dayBuckets: clustered.buckets,
+    advisories,
+    userId,
+  });
+  if (await checkCancelled(jobId)) return { cancelled: true };
+
+  const aiDayMap = new Map(
+    (aiPersonalization.ok ? aiPersonalization.data.days : []).map((d) => [d.dayNumber, d])
+  );
+  const candidateById = new Map(fetched.candidates.map((c) => [c.candidateId, c]));
+
+  // Stage 4: OPTIMIZING_ROUTES & TIME SCHEDULING (Phases E & F)
+  if (jobId) await jobRepository.updateStage(jobId, "OPTIMIZING_ROUTES");
+  const existingDaysByNumber = new Map(trip.days.map((d) => [d.dayNumber, d]));
+  const targetNumbers = targetDayNumber
+    ? [targetDayNumber]
+    : Array.from({ length: trip.durationDays }, (_, idx) => idx + 1);
+
+  const builtDays = [];
+  for (const dayNum of targetNumbers) {
+    const existingDay = existingDaysByNumber.get(dayNum);
+    const locked = (existingDay?.activities || []).filter((a) => a.isLocked);
+    const bucket = clustered.buckets.find((b) => b.dayNumber === dayNum);
+    const aiDay = aiDayMap.get(dayNum);
+
+    let dayStops = [];
+    if (aiDay?.selectedCandidateIds?.length) {
+      dayStops = aiDay.selectedCandidateIds
+        .map((id) => candidateById.get(id))
+        .filter(Boolean);
+    }
+    if (dayStops.length === 0) {
+      dayStops = bucket?.places || [];
+    }
+
+    // Filter out stops already covered by locked activities
+    const unlockedStops = dayStops.filter(
+      (stop) =>
+        !locked.some(
+          (l) =>
+            (stop.externalPlaceId && stop.externalPlaceId === l.placeId) ||
+            stop.name.toLowerCase() === String(l.title || "").toLowerCase()
+        )
+    );
+
+    const optRoute = await optimizeClusterRoute([...locked, ...unlockedStops], {
+      transportModes: trip.transportModes,
+      userId,
+      tripId,
+    });
+
+    const localDate = resolveDayLocalDate(trip.startDate, dayNum);
+    const timeline = scheduleDayTimeline({
+      dayNumber: dayNum,
+      daysCount: trip.durationDays,
+      localDate,
+      timezone: enrichedTrip.timezone,
+      stops: optRoute.orderedStops,
+      trip: enrichedTrip,
+    });
+
+    const destShort = enrichedTrip.destinationCity || trip.destinationName.split(",")[0];
+    const matchedWeather = (fetched.weather?.daily || []).find((w) => w.date === localDate) || null;
+
+    builtDays.push({
+      existingId: existingDay?.id || null,
+      dayNumber: dayNum,
+      date: new Date(`${localDate}T00:00:00Z`),
+      localDate,
+      timezone: enrichedTrip.timezone,
+      title: aiDay?.title || `Day ${dayNum}: Exploring ${destShort}`,
+      description:
+        aiDay?.description ||
+        `Structured ${trip.pace.toLowerCase()} schedule for ${destShort}.`,
+      activities: timeline.activities,
+      segments: optRoute.segments,
+      routeDistanceKm: optRoute.totalDistanceKm,
+      routeDurationMin: optRoute.totalDurationMin,
+      polyline: optRoute.polyline,
+      isOptimized: optRoute.changed,
+      weatherSnapshot: matchedWeather,
+    });
+  }
+
+  if (await checkCancelled(jobId)) return { cancelled: true };
+
+  // Stage 5: VALIDATING & REPAIR (Phases G & I)
+  if (jobId) await jobRepository.updateStage(jobId, "VALIDATING");
+  const solved = validateAndRepairItinerary({
+    trip: enrichedTrip,
+    days: builtDays,
+    candidates: fetched.candidates,
+    stays: fetched.stays,
+    transport: fetched.transport,
+  });
+
+  const combinedWarnings = Array.from(
+    new Set([
+      ...solved.validation.warnings,
+      ...advisories.map((a) => a.message),
+      ...(fetched.weather?.available === false && fetched.weather?.reason
+        ? [fetched.weather.reason]
+        : []),
+      ...clustered.unmatchedMustVisits.map(
+        (mv) => `Must-visit "${mv}" could not be matched automatically; add it manually if desired.`
+      ),
+      ...solved.alternatives,
+    ])
+  );
+
+  const assumptions = [
+    "Hotel rates and transport fares are planning estimates until verified on booking links.",
+    fetched.candidates.some((c) => c.verificationStatus === "VERIFIED")
+      ? "Attraction coordinates and source metadata verified against external places registry."
+      : "Attractions supplemented from curated destination guide due to unavailable live places API.",
+  ];
+
+  const estimatedTotalMajor = solved.budgetSummary.estimatedTotalMinor / 100;
+  const aiSummary = aiPersonalization.ok
+    ? aiPersonalization.data.tripSummary
+    : `${trip.durationDays}-day verified & constraint-checked itinerary for ${trip.destinationName}.`;
+  const travelTips = aiPersonalization.ok
+    ? aiPersonalization.data.travelTips
+    : ["Confirm local opening hours directly on venue pages prior to departure."];
+  const packingList = aiPersonalization.ok
+    ? aiPersonalization.data.packingList
+    : [
+        { item: "Government ID / Passport", category: "Documents" },
+        { item: "Comfortable walking footwear", category: "Gear" },
+        { item: "Portable power bank", category: "Electronics" },
+      ];
+
+  const savedResult = await prisma.$transaction(
+    async (tx) => {
+      const claim = await tx.trip.updateMany({
+        where: { id: tripId, version: trip.version },
+        data: {
+          version: { increment: 1 },
+          destinationLat: enrichedTrip.destinationLat,
+          destinationLng: enrichedTrip.destinationLng,
+          destinationCountry: enrichedTrip.destinationCountry,
+          destinationCity: enrichedTrip.destinationCity,
+          timezone: enrichedTrip.timezone,
+          summary: aiSummary,
+          estimatedTotalCost: estimatedTotalMajor,
+          estimatedTotalMinor: BigInt(solved.budgetSummary.estimatedTotalMinor),
+          warnings: combinedWarnings,
+          assumptions,
+          travelTips,
+          packingList,
+          aiMetadata: {
+            provider: aiPersonalization.ok ? aiPersonalization.provider : "deterministic-planner",
+            model: aiPersonalization.ok ? aiPersonalization.model : null,
+            validationMetrics: solved.validation.metrics,
+            budgetDisclaimer: solved.budgetSummary.disclaimer,
+            generatedAt: new Date().toISOString(),
+          },
+        },
+      });
+
+      if (claim.count === 0) {
+        throw new ConflictError("Trip changed concurrently while saving itinerary.");
+      }
+
+      if (proposalId) {
+        await tx.chatMessage
+          .updateMany({
+            where: { id: proposalId, userId, tripId, actionStatus: "PENDING" },
+            data: { actionStatus: "APPLIED" },
+          })
+          .catch(() => {});
+      }
+
+      const itineraryRecord = await tx.itinerary.upsert({
+        where: { tripId },
+        update: {
+          generationStatus: solved.validation.valid ? "VERIFIED" : "ESTIMATED",
+          summary: aiSummary,
+          warnings: combinedWarnings,
+          assumptions,
+          qualityMetrics: solved.validation.metrics,
+        },
+        create: {
+          tripId,
+          generationStatus: solved.validation.valid ? "VERIFIED" : "ESTIMATED",
+          summary: aiSummary,
+          warnings: combinedWarnings,
+          assumptions,
+          qualityMetrics: solved.validation.metrics,
+        },
+      });
+
+      if (trip.days.length > 0) {
+        await itineraryRepository.createVersionSnapshotTx(tx, {
+          tripId,
+          itineraryId: itineraryRecord.id,
+          label: targetDayNumber
+            ? `Before regenerating Day ${targetDayNumber}`
+            : "Before 9-phase itinerary generation",
+          createdById: userId,
+        });
+      }
+
+      if (!targetDayNumber) {
+        const obsoleteIds = trip.days
+          .filter((d) => d.dayNumber > trip.durationDays)
+          .map((d) => d.id);
+        if (obsoleteIds.length > 0) {
+          await tx.itineraryDay.deleteMany({ where: { tripId, id: { in: obsoleteIds } } });
+        }
+      }
+
+      const dayRecords = [];
+      for (const d of solved.days) {
+        const dayEstimatedMajor = roundMoney(
+          sumMoney(d.activities.map((a) => Number(a.estimatedCost || 0)))
+        );
+
+        let dayRow;
+        if (d.existingId) {
+          await tx.activity.deleteMany({
+            where: { tripId, dayId: d.existingId, isLocked: false },
+          });
+          await tx.routeSegment.deleteMany({
+            where: { tripId, dayId: d.existingId },
+          });
+          dayRow = await tx.itineraryDay.update({
+            where: { id: d.existingId },
+            data: {
+              itineraryId: itineraryRecord.id,
+              date: d.date,
+              localDate: d.localDate,
+              timezone: d.timezone,
+              title: d.title,
+              description: d.description,
+              estimatedCost: dayEstimatedMajor,
+              estimatedTravelTimeMin: d.routeDurationMin,
+              routeDistanceKm: d.routeDistanceKm,
+              routeDurationMin: d.routeDurationMin,
+              routePolyline: d.polyline || Prisma.DbNull,
+              isOptimized: d.isOptimized,
+              weatherSnapshot: d.weatherSnapshot || undefined,
+            },
+          });
+        } else {
+          dayRow = await tx.itineraryDay.create({
+            data: {
+              tripId,
+              itineraryId: itineraryRecord.id,
+              dayNumber: d.dayNumber,
+              date: d.date,
+              localDate: d.localDate,
+              timezone: d.timezone,
+              title: d.title,
+              description: d.description,
+              estimatedCost: dayEstimatedMajor,
+              estimatedTravelTimeMin: d.routeDurationMin,
+              routeDistanceKm: d.routeDistanceKm,
+              routeDurationMin: d.routeDurationMin,
+              routePolyline: d.polyline || Prisma.DbNull,
+              isOptimized: d.isOptimized,
+              weatherSnapshot: d.weatherSnapshot || undefined,
+            },
+          });
+        }
+
+        const createdActs = [];
+        const unlockedToCreate = d.activities.filter((a) => !a.isLocked || !a.id);
+        for (const act of unlockedToCreate) {
+          const created = await tx.activity.create({
+            data: {
+              dayId: dayRow.id,
+              tripId,
+              placeReferenceId: act.placeReferenceId || null,
+              title: act.title,
+              description: act.description,
+              activityType: act.activityType || "SIGHTSEEING",
+              placeId: act.placeId || null,
+              locationName: act.locationName || trip.destinationName,
+              latitude: act.latitude ?? null,
+              longitude: act.longitude ?? null,
+              localDate: act.localDate,
+              startTime: act.startTime,
+              endTime: act.endTime,
+              startMinute: act.startMinute ?? null,
+              endMinute: act.endMinute ?? null,
+              durationMinutes: act.durationMinutes || 60,
+              estimatedCost: roundMoney(act.estimatedCost || 0),
+              estimatedCostMinor: BigInt(majorToMinor(act.estimatedCost || 0)),
+              currency: trip.currency,
+              costBasis: act.costBasis || null,
+              transportationMode: act.transportationMode || null,
+              distanceFromPrevKm: act.distanceFromPrevKm ?? null,
+              travelTimeFromPrevMin: act.travelTimeFromPrevMin ?? null,
+              openingHours: act.openingHours || null,
+              openingHoursStatus: act.openingHoursStatus || "UNVERIFIED",
+              bookingUrl: act.bookingUrl || null,
+              sourceReferences: act.sourceReferences || [],
+              verificationStatus: act.verificationStatus || "UNVERIFIED",
+              notes: act.notes || null,
+              sortOrder: act.sortOrder ?? 0,
+              timeSlot: resolveTimeSlot(act.startTime),
+            },
+          });
+          createdActs.push({ tempKey: act.candidateId || act.id, id: created.id });
+        }
+
+        const actIdLookup = new Map(createdActs.map((x) => [x.tempKey, x.id]));
+        if (Array.isArray(d.segments) && d.segments.length > 0) {
+          await tx.routeSegment.createMany({
+            data: d.segments.map((seg) => ({
+              tripId,
+              dayId: dayRow.id,
+              fromActivityId: actIdLookup.get(seg.fromTempKey) || null,
+              toActivityId: actIdLookup.get(seg.toTempKey) || null,
+              sortOrder: seg.sortOrder,
+              mode: seg.mode,
+              distanceMeters: seg.distanceMeters,
+              durationSeconds: seg.durationSeconds,
+              bufferSeconds: seg.bufferSeconds,
+              sourceProvider: seg.sourceProvider,
+              verificationStatus: seg.verificationStatus,
+              isApproximate: seg.isApproximate,
+            })),
+          });
+        }
+
+        dayRecords.push(dayRow);
+      }
+
+      // Persist stay & outbound/return planning estimates when full regeneration ran and none saved yet
+      if (!targetDayNumber && trip.includesAccommodation !== false && fetched.stays?.results?.length) {
+        const existingStayCount = await tx.accommodation.count({ where: { tripId } });
+        if (existingStayCount === 0) {
+          const chosenStay =
+            fetched.stays.results.find((r) => r.tier === trip.travelStyle) ||
+            fetched.stays.results[0];
+          await tx.accommodation.create({
+            data: {
+              tripId,
+              name: chosenStay.name,
+              checkInDate: trip.startDate,
+              checkOutDate: trip.endDate,
+              nights: chosenStay.nights,
+              roomsRequired: chosenStay.roomsRequired,
+              nightlyRateMinor: BigInt(majorToMinor(chosenStay.estimatedNightlyRate)),
+              totalCostMinor: BigInt(majorToMinor(chosenStay.estimatedTotalCost)),
+              currency: fetched.stays.currency || trip.currency,
+              roomType: chosenStay.tier,
+              sourceProvider: fetched.stays.sourceProvider,
+              bookingUrl: chosenStay.bookingUrl,
+              verificationStatus: "ESTIMATED",
+              isConfirmed: false,
+              notes: fetched.stays.disclaimer,
+            },
+          });
+        }
+      }
+
+      await tx.budget.upsert({
+        where: { tripId },
+        update: {
+          estimatedMinor: BigInt(solved.budgetSummary.estimatedTotalMinor),
+          hasUnknownCosts: solved.budgetSummary.hasUnknownCosts,
+          version: { increment: 1 },
+        },
+        create: {
+          tripId,
+          plannedMinor: BigInt(solved.budgetSummary.plannedBudgetMinor),
+          estimatedMinor: BigInt(solved.budgetSummary.estimatedTotalMinor),
+          hasUnknownCosts: solved.budgetSummary.hasUnknownCosts,
+          currency: trip.currency,
+        },
+      });
+
+      return { itineraryRecord, dayCount: dayRecords.length };
+    },
+    { maxWait: 5000, timeout: 30000 }
+  );
+
+  const metricsJson = {
+    durationMs: Date.now() - startedAt,
+    dayCount: savedResult.dayCount,
+    validPlaceRate: solved.validation.metrics.validPlaceRate,
+    hardViolations: solved.validation.metrics.hardViolationCount,
+    estimatedTotalMinor: solved.budgetSummary.estimatedTotalMinor,
+    aiUsed: aiPersonalization.ok,
+  };
+
+  if (jobId) {
+    await jobRepository.updateStage(jobId, "COMPLETED", { metricsJson });
+  }
+
+  await recordAuditLog({
+    tripId,
+    userId,
+    action: targetDayNumber ? "ITINERARY_DAY_REGENERATED" : "ITINERARY_GENERATED",
+    entityType: "TRIP",
+    entityId: tripId,
+    details: metricsJson,
+  });
+
+  await publishTripEvent(tripId, "itinerary:updated", {
+    jobId,
+    targetDayNumber,
+    byUserId: userId,
+  }).catch(() => {});
+
+  return {
+    tripId,
+    metrics: metricsJson,
+    budgetSummary: solved.budgetSummary,
+    validation: solved.validation,
+    warnings: combinedWarnings,
+  };
+}

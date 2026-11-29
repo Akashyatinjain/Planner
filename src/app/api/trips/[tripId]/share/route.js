@@ -1,33 +1,15 @@
-import crypto from "crypto";
-import { prisma } from "@/lib/db";
-import { requireTripAccess } from "@/lib/authorization";
+import { requireAuth } from "@/lib/authorization";
 import { apiSuccess, handleApiError, readJson } from "@/lib/api-response";
+import { shareExportService } from "@/server/services/share-export.service";
 
 export async function POST(request, { params }) {
   try {
+    const user = await requireAuth();
     const { tripId } = await params;
-    const { trip } = await requireTripAccess(tripId, "EDITOR");
     const body = await readJson(request, { optional: true });
-    const enabled = Boolean(body.enabled);
-    const rotate = Boolean(body.rotate);
-
-    const shareToken =
-      enabled && (rotate || !trip.shareToken)
-        ? crypto.randomBytes(18).toString("hex")
-        : enabled
-          ? trip.shareToken
-          : null;
-
-    const updated = await prisma.trip.update({
-      where: { id: tripId },
-      data: {
-        shareEnabled: enabled,
-        shareToken,
-      },
-      select: { shareEnabled: true, shareToken: true },
-    });
-
-    return apiSuccess(updated);
+    const originUrl = new URL(request.url).origin;
+    const data = await shareExportService.createOrUpdateShareLink(tripId, user.id, body, originUrl);
+    return apiSuccess(data);
   } catch (error) {
     return handleApiError(error);
   }

@@ -1,6 +1,8 @@
 import { requireAuth } from "@/lib/authorization";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 import { isCloudinaryConfigured, uploadToCloudinary } from "@/lib/cloudinary";
+import { enforceRateLimit } from "@/lib/rate-limit";
+import { verifyOriginCsrf } from "@/server/security/csrf";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const ALLOWED_TYPES = new Set([
@@ -13,13 +15,12 @@ const ALLOWED_TYPES = new Set([
 
 export async function POST(request) {
   try {
+    verifyOriginCsrf(request);
     const user = await requireAuth();
+    await enforceRateLimit(`upload:${user.id}`, 15, 300);
 
     if (!isCloudinaryConfigured()) {
-      return apiError(
-        "File upload service (Cloudinary) is not configured. Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET to .env.",
-        503
-      );
+      return apiError("File upload service is temporarily unavailable.", 503);
     }
 
     const formData = await request.formData();

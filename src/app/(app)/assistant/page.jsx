@@ -28,18 +28,26 @@ export default async function AssistantPage({ searchParams }) {
   });
 
   const initialTripId = sp?.tripId || trips[0]?.id || "";
-  const initialMessages = initialTripId
-    ? await prisma.chatMessage.findMany({
+  const conversation = initialTripId
+    ? await prisma.conversation.findFirst({
         where: { userId: user.id, tripId: initialTripId },
-        orderBy: { createdAt: "asc" },
-        take: 100,
+        orderBy: { updatedAt: "desc" },
+        include: { messages: { orderBy: { createdAt: "asc" }, take: 100 } },
       })
-    : [];
+    : null;
+
+  const initialMessages = (conversation?.messages || []).map((msg) => ({
+    ...msg,
+    toolCalls: Array.isArray(msg.toolCalls) ? msg.toolCalls : [],
+    proposedAction: msg.proposalJson || null,
+    actionStatus: msg.proposalStatus || null,
+  }));
 
   return (
     <AssistantClient
       trips={trips}
       initialTripId={initialTripId}
+      initialConversationId={conversation?.id || null}
       initialMessages={initialMessages}
     />
   );

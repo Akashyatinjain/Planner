@@ -51,7 +51,15 @@ export function handleApiError(error) {
     return apiError("The database is currently unavailable.", 503);
   }
   if (error?.statusCode && error?.message) {
-    return apiError(error.message, error.statusCode);
+    const headers = error.retryAfterSeconds
+      ? { "Retry-After": String(error.retryAfterSeconds) }
+      : {};
+    return apiError(
+      error.message,
+      error.statusCode,
+      Array.isArray(error.details) && error.details.length ? error.details : null,
+      headers
+    );
   }
   console.error("[API_ERROR]", error);
   return apiError("An unexpected server error occurred.", 500);

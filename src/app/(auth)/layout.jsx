@@ -53,9 +53,13 @@ export default function AuthLayout({ children }) {
           <BrandLogo showTagline />
           <ThemeToggle />
         </div>
-        <div className="mx-auto my-6 w-full max-w-md rounded-2xl border border-border/80 bg-card p-5 shadow-soft sm:p-8">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto my-6 w-full max-w-md rounded-2xl border border-border/80 bg-card p-5 shadow-soft focus:outline-none sm:p-8"
+        >
           {children}
-        </div>
+        </main>
         <div className="flex flex-wrap items-center justify-center gap-5 text-xs text-muted-foreground">
           <Link href="/privacy" className="hover:text-foreground">
             Privacy Policy

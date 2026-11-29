@@ -31,6 +31,45 @@ services:
       timeout: 5s
       retries: 5
 
+  web:
+    build:
+      context: .
+      target: web
+    container_name: tripcraft-web
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-tripcraft}:${POSTGRES_PASSWORD:-tripcraft_dev_password}@postgres:5432/${POSTGRES_DB:-tripcraft}?schema=public
+      REDIS_URL: redis://redis:6379
+      AUTH_SECRET: ${AUTH_SECRET:-replace-this-local-docker-secret-with-32-chars}
+      AUTH_URL: ${AUTH_URL:-http://localhost:3000}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      INLINE_JOB_FALLBACK: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      target: worker
+    container_name: tripcraft-worker
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-tripcraft}:${POSTGRES_PASSWORD:-tripcraft_dev_password}@postgres:5432/${POSTGRES_DB:-tripcraft}?schema=public
+      REDIS_URL: redis://redis:6379
+      AUTH_SECRET: ${AUTH_SECRET:-replace-this-local-docker-secret-with-32-chars}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
 volumes:
   pgdata:
   redisdata:

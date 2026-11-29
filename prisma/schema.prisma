@@ -29,6 +29,7 @@ enum TripStatus {
   ACTIVE
   COMPLETED
   CANCELLED
+  ARCHIVED
 }
 
 enum InvitationStatus {
@@ -42,7 +43,34 @@ enum InvitationStatus {
 enum VerificationStatus {
   VERIFIED
   ESTIMATED
+  UNVERIFIED
+  STALE
   UNAVAILABLE
+}
+
+enum GenerationJobStatus {
+  QUEUED
+  FETCHING_DATA
+  VERIFYING_PLACES
+  OPTIMIZING_ROUTES
+  GENERATING
+  VALIDATING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum TransportLegType {
+  OUTBOUND
+  LOCAL
+  RETURN
+}
+
+enum ProposalStatus {
+  PENDING
+  APPLIED
+  REJECTED
+  EXPIRED
 }
 
 enum TimeSlot {
@@ -110,8 +138,10 @@ model User {
   homeCity             String?
   role                 GlobalRole @default(USER)
   isDisabled           Boolean   @default(false)
+  sessionVersion       Int       @default(1)
+  deletedAt            DateTime?
 
-  // Preferences
+  // Legacy inline preference columns (kept synced with normalized UserPreference)
   preferredCurrency    String    @default("INR")
   preferredLanguage    String    @default("en")
   defaultBudget        Decimal?  @db.Decimal(12, 2)
@@ -147,9 +177,33 @@ model User {
   auditLogs            AuditLog[]
   apiUsageLogs         ApiUsageLog[]
   itineraryVersions    ItineraryVersion[]
+  preference           UserPreference?
+  savedPlaces          SavedPlace[]
+  conversations        Conversation[]
+  generationJobs       GenerationJob[]
+  createdShareLinks    ShareLink[]
 
   @@index([email])
   @@index([role])
+  @@index([createdAt])
+}
+
+model UserPreference {
+  id                   String   @id @default(uuid())
+  userId               String   @unique
+  preferredCurrency    String   @default("INR")
+  preferredLanguage    String   @default("en")
+  homeCity             String?
+  defaultBudgetMinor   BigInt?
+  travelInterests      String[] @default([])
+  preferredTransport   String[] @default([])
+  dietaryPreferences   String[] @default([])
+  accommodationPrefs   String[] @default([])
+  notificationPrefs    Json     @default("{\"emailInvitations\":true,\"emailItineraryUpdates\":true,\"emailBudgetWarnings\":true,\"inAppAll\":true}")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model Account {
@@ -245,11 +299,94 @@ model Destination {
 
   trips              Trip[]
   wishlistItems      WishlistItem[]
+  savedPlaces        SavedPlace[]
 
   @@index([slug])
   @@index([country])
   @@index([isFeatured])
   @@index([isTrending])
+}
+
+model PlaceReference {
+  id                   String             @id @default(uuid())
+  provider             String
+  externalId           String
+  canonicalName        String
+  formattedAddress     String?
+  city                 String?
+  state                String?
+  country              String?
+  latitude             Float
+  longitude            Float
+  timezone             String?
+  category             String?
+  openingHoursJson     Json?
+  weeklyClosedDays     String[]           @default([])
+  rating               Float?
+  reviewCount          Int?
+  estimatedDurationMin Int?
+  accessibilitySummary String?
+  sourceUrl            String?
+  verificationStatus   VerificationStatus @default(UNVERIFIED)
+  retrievedAt          DateTime           @default(now())
+  expiresAt            DateTime?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  travelFacts          TravelFact[]
+  activities           Activity[]
+  tripDestinations     TripDestination[]
+  accommodations       Accommodation[]
+  savedPlaces          SavedPlace[]
+
+  @@unique([provider, externalId])
+  @@index([canonicalName])
+  @@index([city, country])
+  @@index([expiresAt])
+}
+
+model TravelFact {
+  id                 String             @id @default(uuid())
+  placeReferenceId   String?
+  tripId             String?
+  destinationSlug    String?
+  factType           String
+  valueJson          Json
+  numericValue       Decimal?           @db.Decimal(14, 4)
+  currency           String?
+  sourceProvider     String
+  externalId         String?
+  sourceUrl          String?
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  retrievedAt        DateTime           @default(now())
+  expiresAt          DateTime?
+  createdAt          DateTime           @default(now())
+
+  placeReference     PlaceReference?    @relation(fields: [placeReferenceId], references: [id], onDelete: Cascade)
+  trip               Trip?              @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@index([placeReferenceId, factType])
+  @@index([tripId])
+  @@index([expiresAt])
+}
+
+model SavedPlace {
+  id               String          @id @default(uuid())
+  userId           String
+  destinationId    String?
+  placeReferenceId String?
+  title            String
+  category         String          @default("General")
+  notes            String?
+  createdAt        DateTime        @default(now())
+
+  user             User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  destination      Destination?    @relation(fields: [destinationId], references: [id], onDelete: SetNull)
+  placeReference   PlaceReference? @relation(fields: [placeReferenceId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([destinationId])
+  @@index([placeReferenceId])
 }
 
 model WishlistItem {
@@ -289,6 +426,9 @@ model Trip {
 
   startDate             DateTime
   endDate               DateTime
+  timezone              String     @default("Asia/Kolkata")
+  localStartDate        String?
+  localEndDate          String?
   flexibleDates         Boolean    @default(false)
   durationDays          Int
   arrivalTime           String?
@@ -299,12 +439,15 @@ model Trip {
   childrenCount         Int        @default(0)
 
   totalBudget           Decimal    @db.Decimal(12, 2)
+  totalBudgetMinor      BigInt     @default(0)
   estimatedTotalCost    Decimal    @default(0) @db.Decimal(12, 2)
+  estimatedTotalMinor   BigInt     @default(0)
   currency              String     @default("INR")
   isPerPersonBudget     Boolean    @default(false)
   travelStyle           String     @default("STANDARD")
   includesTransport     Boolean    @default(false)
   includesAccommodation Boolean    @default(true)
+  allocationPrefs       Json       @default("{}")
 
   interests             String[]   @default([])
   transportModes        String[]   @default([])
@@ -319,6 +462,7 @@ model Trip {
   additionalInstructions String?   @db.Text
 
   status                TripStatus @default(PLANNING)
+  archivedAt            DateTime?
   shareToken            String?    @unique
   shareEnabled          Boolean    @default(false)
   version               Int        @default(1)
@@ -339,9 +483,16 @@ model Trip {
   destination           Destination?       @relation(fields: [destinationId], references: [id], onDelete: SetNull)
   members               TripMember[]
   invitations           TripInvitation[]
+  destinations          TripDestination[]
+  itinerary             Itinerary?
   days                  ItineraryDay[]
   activities            Activity[]
+  routeSegments         RouteSegment[]
   itineraryVersions     ItineraryVersion[]
+  accommodations        Accommodation[]
+  transportSegments     TransportSegment[]
+  reservations          ReservationReference[]
+  budget                Budget?
   budgetCategories      BudgetCategory[]
   expenses              Expense[]
   settlements           Settlement[]
@@ -352,6 +503,10 @@ model Trip {
   documents             Document[]
   notifications         Notification[]
   chatMessages          ChatMessage[]
+  conversations         Conversation[]
+  generationJobs        GenerationJob[]
+  shareLinks            ShareLink[]
+  travelFacts           TravelFact[]
   auditLogs             AuditLog[]
   apiUsageLogs          ApiUsageLog[]
 
@@ -359,6 +514,30 @@ model Trip {
   @@index([status])
   @@index([startDate])
   @@index([shareToken])
+  @@index([createdAt])
+}
+
+model TripDestination {
+  id               String          @id @default(uuid())
+  tripId           String
+  placeReferenceId String?
+  name             String
+  city             String?
+  country          String?
+  latitude         Float?
+  longitude        Float?
+  timezone         String?
+  arrivalDate      DateTime?
+  departureDate    DateTime?
+  orderIndex       Int             @default(0)
+  isPrimary        Boolean         @default(false)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  trip             Trip            @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  placeReference   PlaceReference? @relation(fields: [placeReferenceId], references: [id], onDelete: SetNull)
+
+  @@index([tripId, orderIndex])
 }
 
 model TripMember {
@@ -380,6 +559,7 @@ model TripInvitation {
   tripId      String
   email       String?
   token       String           @unique
+  tokenHash   String?          @unique
   role        TripRole         @default(EDITOR)
   status      InvitationStatus @default(PENDING)
   invitedById String
@@ -391,35 +571,64 @@ model TripInvitation {
 
   @@index([tripId])
   @@index([token])
+  @@index([tokenHash])
   @@index([email])
 }
 
+model Itinerary {
+  id               String             @id @default(uuid())
+  tripId           String             @unique
+  activeVersionId  String?
+  generationStatus VerificationStatus @default(ESTIMATED)
+  summary          String?            @db.Text
+  warnings         Json               @default("[]")
+  assumptions      Json               @default("[]")
+  qualityMetrics   Json?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  trip             Trip               @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  days             ItineraryDay[]
+  versions         ItineraryVersion[]
+
+  @@index([tripId])
+}
+
 model ItineraryDay {
-  id                     String     @id @default(cuid())
+  id                     String            @id @default(cuid())
   tripId                 String
+  itineraryId            String?
+  versionId              String?
   dayNumber              Int
   date                   DateTime
+  localDate              String?
+  timezone               String?
   title                  String
-  description            String?    @db.Text
-  estimatedCost          Decimal    @default(0) @db.Decimal(12, 2)
-  estimatedTravelTimeMin Int        @default(0)
-  routeDistanceKm        Float      @default(0)
-  routeDurationMin       Int        @default(0)
+  description            String?           @db.Text
+  estimatedCost          Decimal           @default(0) @db.Decimal(12, 2)
+  estimatedTravelTimeMin Int               @default(0)
+  routeDistanceKm        Float             @default(0)
+  routeDurationMin       Int               @default(0)
   routePolyline          Json?
-  isOptimized            Boolean    @default(false)
+  isOptimized            Boolean           @default(false)
   weatherSnapshot        Json?
 
-  trip                   Trip       @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  trip                   Trip              @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  itinerary              Itinerary?        @relation(fields: [itineraryId], references: [id], onDelete: SetNull)
+  version                ItineraryVersion? @relation(fields: [versionId], references: [id], onDelete: SetNull)
   activities             Activity[]
+  routeSegments          RouteSegment[]
 
   @@unique([tripId, dayNumber])
   @@index([tripId])
+  @@index([itineraryId])
 }
 
 model Activity {
   id                    String             @id @default(cuid())
   dayId                 String
   tripId                String
+  placeReferenceId      String?
   title                 String
   description           String?            @db.Text
   activityType          String             @default("SIGHTSEEING")
@@ -428,16 +637,21 @@ model Activity {
   address               String?
   latitude              Float?
   longitude             Float?
+  localDate             String?
   startTime             String?
   endTime               String?
+  startMinute           Int?
+  endMinute             Int?
   durationMinutes       Int                @default(60)
   estimatedCost         Decimal            @default(0) @db.Decimal(12, 2)
+  estimatedCostMinor    BigInt             @default(0)
   currency              String             @default("INR")
   costBasis             String?
   transportationMode    String?
   distanceFromPrevKm    Float?
   travelTimeFromPrevMin Int?
   openingHours          String?
+  openingHoursStatus    VerificationStatus @default(UNVERIFIED)
   bookingUrl            String?
   sourceReferences      Json               @default("[]")
   verificationStatus    VerificationStatus @default(ESTIMATED)
@@ -454,23 +668,139 @@ model Activity {
 
   day                   ItineraryDay       @relation(fields: [dayId], references: [id], onDelete: Cascade)
   trip                  Trip               @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  placeReference        PlaceReference?    @relation(fields: [placeReferenceId], references: [id], onDelete: SetNull)
   comments              Comment[]
+  outgoingSegments      RouteSegment[]     @relation("SegmentFrom")
+  incomingSegments      RouteSegment[]     @relation("SegmentTo")
 
   @@index([dayId, sortOrder])
+  @@index([tripId])
+  @@index([placeReferenceId])
+}
+
+model RouteSegment {
+  id                 String             @id @default(uuid())
+  tripId             String
+  dayId              String
+  fromActivityId     String?
+  toActivityId       String?
+  sortOrder          Int                @default(0)
+  mode               String             @default("DRIVING")
+  distanceMeters     Int                @default(0)
+  durationSeconds    Int                @default(0)
+  bufferSeconds      Int                @default(0)
+  polylineGeoJson    Json?
+  sourceProvider     String             @default("ESTIMATE")
+  verificationStatus VerificationStatus @default(ESTIMATED)
+  isApproximate      Boolean            @default(true)
+  retrievedAt        DateTime           @default(now())
+
+  trip               Trip               @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  day                ItineraryDay       @relation(fields: [dayId], references: [id], onDelete: Cascade)
+  fromActivity       Activity?          @relation("SegmentFrom", fields: [fromActivityId], references: [id], onDelete: SetNull)
+  toActivity         Activity?          @relation("SegmentTo", fields: [toActivityId], references: [id], onDelete: SetNull)
+
+  @@index([tripId])
+  @@index([dayId, sortOrder])
+}
+
+model Accommodation {
+  id                 String             @id @default(uuid())
+  tripId             String
+  placeReferenceId   String?
+  name               String
+  address            String?
+  latitude           Float?
+  longitude          Float?
+  checkInDate        DateTime
+  checkOutDate       DateTime
+  nights             Int                @default(1)
+  roomsRequired      Int                @default(1)
+  nightlyRateMinor   BigInt             @default(0)
+  totalCostMinor     BigInt             @default(0)
+  currency           String             @default("INR")
+  roomType           String?
+  sourceProvider     String             @default("MANUAL")
+  externalId         String?
+  bookingUrl         String?
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  isConfirmed        Boolean            @default(false)
+  notes              String?            @db.Text
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  trip               Trip               @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  placeReference     PlaceReference?    @relation(fields: [placeReferenceId], references: [id], onDelete: SetNull)
+
+  @@index([tripId])
+  @@index([placeReferenceId])
+}
+
+model TransportSegment {
+  id                 String             @id @default(uuid())
+  tripId             String
+  legType            TransportLegType   @default(LOCAL)
+  mode               String             @default("TRAIN")
+  carrierName        String?
+  serviceNumber      String?
+  originName         String
+  originCode         String?
+  destinationName    String
+  destinationCode    String?
+  departAtUtc        DateTime?
+  arriveAtUtc        DateTime?
+  timezone           String?
+  isOvernight        Boolean            @default(false)
+  estimatedFareMinor BigInt             @default(0)
+  isPerPerson        Boolean            @default(true)
+  currency           String             @default("INR")
+  sourceProvider     String             @default("ESTIMATE")
+  externalId         String?
+  bookingUrl         String?
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  isConfirmed        Boolean            @default(false)
+  notes              String?            @db.Text
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  trip               Trip               @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@index([tripId, legType])
+}
+
+model ReservationReference {
+  id               String   @id @default(uuid())
+  tripId           String
+  entityType       String
+  entityId         String?
+  title            String
+  provider         String?
+  confirmationCode String?
+  status           String   @default("RECORDED")
+  referenceUrl     String?
+  detailsJson      Json?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  trip             Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
   @@index([tripId])
 }
 
 model ItineraryVersion {
-  id            String   @id @default(cuid())
+  id            String     @id @default(cuid())
   tripId        String
+  itineraryId   String?
   versionNumber Int
   label         String
   snapshot      Json
   createdById   String?
-  createdAt     DateTime @default(now())
+  createdAt     DateTime   @default(now())
 
-  trip          Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
-  createdBy     User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  trip          Trip       @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  itinerary     Itinerary? @relation(fields: [itineraryId], references: [id], onDelete: SetNull)
+  createdBy     User?      @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  days          ItineraryDay[]
 
   @@index([tripId, versionNumber])
 }
@@ -479,45 +809,72 @@ model ItineraryVersion {
 // BUDGET, EXPENSES & SPLITTING
 // ============================================================================
 
+model Budget {
+  id                    String           @id @default(uuid())
+  tripId                String           @unique
+  plannedMinor          BigInt           @default(0)
+  estimatedMinor        BigInt           @default(0)
+  actualMinor           BigInt           @default(0)
+  currency              String           @default("INR")
+  isPerPerson           Boolean          @default(false)
+  emergencyReservePct   Int              @default(10)
+  includesTransport     Boolean          @default(false)
+  includesAccommodation Boolean          @default(true)
+  hasUnknownCosts       Boolean          @default(false)
+  allocationPrefs       Json             @default("{}")
+  version               Int              @default(1)
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  trip                  Trip             @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  categories            BudgetCategory[]
+}
+
 model BudgetCategory {
   id               String             @id @default(cuid())
   tripId           String
+  budgetId         String?
   category         BudgetCategoryType
   allocatedAmount  Decimal            @default(0) @db.Decimal(12, 2)
+  allocatedMinor   BigInt             @default(0)
   warningThreshold Int                @default(80)
 
   trip             Trip               @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  budget           Budget?            @relation(fields: [budgetId], references: [id], onDelete: Cascade)
 
   @@unique([tripId, category])
   @@index([tripId])
+  @@index([budgetId])
 }
 
 model Expense {
-  id              String             @id @default(cuid())
-  tripId          String
-  title           String
-  description     String?
-  amount          Decimal            @db.Decimal(12, 2)
-  currency        String             @default("INR")
-  convertedAmount Decimal            @db.Decimal(12, 2)
-  baseCurrency    String             @default("INR")
-  exchangeRate    Decimal            @default(1) @db.Decimal(18, 8)
-  rateDate        DateTime           @default(now())
-  category        BudgetCategoryType @default(MISCELLANEOUS)
-  paidById        String
-  createdById     String
-  expenseDate     DateTime           @default(now())
-  receiptUrl      String?
-  splitMethod     SplitMethod        @default(EQUAL)
-  isShared        Boolean            @default(true)
+  id                   String             @id @default(cuid())
+  tripId               String
+  title                String
+  description          String?
+  amount               Decimal            @db.Decimal(12, 2)
+  amountMinor          BigInt             @default(0)
+  currency             String             @default("INR")
+  convertedAmount      Decimal            @db.Decimal(12, 2)
+  convertedAmountMinor BigInt             @default(0)
+  baseCurrency         String             @default("INR")
+  exchangeRate         Decimal            @default(1) @db.Decimal(18, 8)
+  rateDate             DateTime           @default(now())
+  category             BudgetCategoryType @default(MISCELLANEOUS)
+  paidById             String
+  createdById          String
+  expenseDate          DateTime           @default(now())
+  receiptUrl           String?
+  splitMethod          SplitMethod        @default(EQUAL)
+  isShared             Boolean            @default(true)
 
-  createdAt       DateTime           @default(now())
-  updatedAt       DateTime           @updatedAt
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
 
-  trip            Trip               @relation(fields: [tripId], references: [id], onDelete: Cascade)
-  paidBy          User               @relation("ExpensePayer", fields: [paidById], references: [id], onDelete: Cascade)
-  createdBy       User               @relation("ExpenseCreator", fields: [createdById], references: [id], onDelete: Cascade)
-  splits          ExpenseSplit[]
+  trip                 Trip               @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  paidBy               User               @relation("ExpensePayer", fields: [paidById], references: [id], onDelete: Cascade)
+  createdBy            User               @relation("ExpenseCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  splits               ExpenseSplit[]
 
   @@index([tripId])
   @@index([paidById])
@@ -525,36 +882,38 @@ model Expense {
 }
 
 model ExpenseSplit {
-  id         String  @id @default(cuid())
-  expenseId  String
-  userId     String
-  owedAmount Decimal @db.Decimal(12, 2)
-  shareValue Decimal @default(1) @db.Decimal(12, 4)
+  id              String  @id @default(cuid())
+  expenseId       String
+  userId          String
+  owedAmount      Decimal @db.Decimal(12, 2)
+  owedAmountMinor BigInt  @default(0)
+  shareValue      Decimal @default(1) @db.Decimal(12, 4)
 
-  expense    Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
-  user       User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expense         Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  user            User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([expenseId, userId])
   @@index([userId])
 }
 
 model Settlement {
-  id            String           @id @default(cuid())
-  tripId        String
-  fromUserId    String
-  toUserId      String
-  amount        Decimal          @db.Decimal(12, 2)
-  currency      String           @default("INR")
-  status        SettlementStatus @default(PENDING)
-  notes         String?
-  settledAt     DateTime?
-  confirmedById String?
-  createdAt     DateTime         @default(now())
+  id                 String           @id @default(cuid())
+  tripId             String
+  fromUserId         String
+  toUserId           String
+  amount             Decimal          @db.Decimal(12, 2)
+  settledAmountMinor BigInt           @default(0)
+  currency           String           @default("INR")
+  status             SettlementStatus @default(PENDING)
+  notes              String?
+  settledAt          DateTime?
+  confirmedById      String?
+  createdAt          DateTime         @default(now())
 
-  trip          Trip             @relation(fields: [tripId], references: [id], onDelete: Cascade)
-  fromUser      User             @relation("SettlementFrom", fields: [fromUserId], references: [id], onDelete: Cascade)
-  toUser        User             @relation("SettlementTo", fields: [toUserId], references: [id], onDelete: Cascade)
-  confirmedBy   User?            @relation("SettlementConfirmer", fields: [confirmedById], references: [id], onDelete: SetNull)
+  trip               Trip             @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  fromUser           User             @relation("SettlementFrom", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUser             User             @relation("SettlementTo", fields: [toUserId], references: [id], onDelete: Cascade)
+  confirmedBy        User?            @relation("SettlementConfirmer", fields: [confirmedById], references: [id], onDelete: SetNull)
 
   @@index([tripId])
   @@index([fromUserId])
@@ -685,6 +1044,87 @@ model ChatMessage {
 
   @@index([userId, tripId])
   @@index([createdAt])
+}
+
+model Conversation {
+  id        String    @id @default(uuid())
+  userId    String
+  tripId    String?
+  title     String    @default("Travel Assistant Chat")
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trip      Trip?     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  messages  Message[]
+
+  @@index([userId, tripId])
+  @@index([updatedAt])
+}
+
+model Message {
+  id                  String          @id @default(uuid())
+  conversationId      String
+  role                ChatRole
+  content             String          @db.Text
+  toolCalls           Json?
+  proposalJson        Json?
+  proposalStatus      ProposalStatus?
+  expectedTripVersion Int?
+  appliedAt           DateTime?
+  createdAt           DateTime        @default(now())
+
+  conversation        Conversation    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+}
+
+model GenerationJob {
+  id             String              @id @default(uuid())
+  tripId         String
+  requestedById  String
+  bullJobId      String?
+  idempotencyKey String?             @unique
+  status         GenerationJobStatus @default(QUEUED)
+  progressPct    Int                 @default(0)
+  currentStage   String              @default("QUEUED")
+  attempts       Int                 @default(0)
+  maxAttempts    Int                 @default(3)
+  errorCode      String?
+  errorMessage   String?
+  metricsJson    Json?
+  startedAt      DateTime?
+  completedAt    DateTime?
+  cancelledAt    DateTime?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  trip           Trip                @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  requestedBy    User                @relation(fields: [requestedById], references: [id], onDelete: Cascade)
+
+  @@index([tripId, status])
+  @@index([requestedById])
+  @@index([createdAt])
+}
+
+model ShareLink {
+  id           String    @id @default(uuid())
+  tripId       String
+  createdById  String
+  tokenHash    String    @unique
+  tokenPrefix  String
+  label        String?
+  expiresAt    DateTime?
+  isRevoked    Boolean   @default(false)
+  viewCount    Int       @default(0)
+  lastViewedAt DateTime?
+  createdAt    DateTime  @default(now())
+
+  trip         Trip      @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  createdBy    User      @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([tripId])
+  @@index([tokenHash])
 }
 
 model AuditLog {

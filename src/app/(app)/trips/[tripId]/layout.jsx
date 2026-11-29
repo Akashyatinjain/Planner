@@ -26,7 +26,6 @@ export default async function TripWorkspaceLayout({ children, params }) {
   let role = null;
   if (trip.ownerId === user.id) role = "OWNER";
   else if (trip.members.length > 0) role = trip.members[0].role;
-  else if (user.role === "ADMIN") role = "VIEWER";
 
   if (!role) redirect("/trips");
 

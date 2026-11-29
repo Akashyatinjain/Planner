@@ -1,76 +1,14 @@
-import { z } from "zod";
-import { prisma } from "@/lib/db";
-import { requireTripAccess } from "@/lib/authorization";
-import { apiError, apiSuccess, handleApiError, readJson } from "@/lib/api-response";
-import { recordAuditLog } from "@/lib/audit";
-
-const updateMemberSchema = z.object({
-  role: z.enum(["OWNER", "EDITOR", "VIEWER"]),
-});
+import { requireAuth } from "@/lib/authorization";
+import { apiSuccess, handleApiError, readJson } from "@/lib/api-response";
+import { collaborationService } from "@/server/services/collaboration.service";
 
 export async function PATCH(request, { params }) {
   try {
+    const user = await requireAuth();
     const { tripId, memberId } = await params;
-    const { user, trip } = await requireTripAccess(tripId, "OWNER");
     const body = await readJson(request);
-    const { role } = updateMemberSchema.parse(body);
-
-    const member = await prisma.tripMember.findFirst({
-      where: { id: memberId, tripId },
-    });
-    if (!member) {
-      return apiError("Trip member not found.", 404);
-    }
-
-    if (role === "OWNER") {
-      if (member.userId === trip.ownerId) return apiSuccess({ transferred: true });
-      // Transfer trip ownership cleanly inside a transaction
-      await prisma.$transaction([
-        prisma.trip.update({
-          where: { id: tripId, ownerId: trip.ownerId },
-          data: { ownerId: member.userId, version: { increment: 1 } },
-        }),
-        prisma.tripMember.update({
-          where: { id: member.id },
-          data: { role: "OWNER" },
-        }),
-        prisma.tripMember.updateMany({
-          where: { tripId, userId: trip.ownerId },
-          data: { role: "EDITOR" },
-        }),
-      ]);
-
-      await recordAuditLog({
-        tripId,
-        userId: user.id,
-        action: "OWNERSHIP_TRANSFERRED",
-        entityType: "Trip",
-        entityId: tripId,
-        details: { newOwnerId: member.userId },
-      });
-
-      return apiSuccess({ transferred: true });
-    }
-
-    if (member.userId === trip.ownerId) {
-      return apiError("Transfer ownership before downgrading the current owner.", 400);
-    }
-
-    const updated = await prisma.tripMember.update({
-      where: { id: member.id },
-      data: { role },
-    });
-
-    await recordAuditLog({
-      tripId,
-      userId: user.id,
-      action: "MEMBER_ROLE_CHANGED",
-      entityType: "TripMember",
-      entityId: member.id,
-      details: { role },
-    });
-
-    return apiSuccess({ member: updated });
+    const data = await collaborationService.updateMemberRole(tripId, memberId, user.id, body);
+    return apiSuccess(data);
   } catch (error) {
     return handleApiError(error);
   }
@@ -78,31 +16,10 @@ export async function PATCH(request, { params }) {
 
 export async function DELETE(_request, { params }) {
   try {
+    const user = await requireAuth();
     const { tripId, memberId } = await params;
-    const { user, trip } = await requireTripAccess(tripId, "OWNER");
-
-    const member = await prisma.tripMember.findFirst({
-      where: { id: memberId, tripId },
-    });
-    if (!member) {
-      return apiError("Trip member not found.", 404);
-    }
-
-    if (member.userId === trip.ownerId) {
-      return apiError("The trip owner cannot be removed.", 400);
-    }
-
-    await prisma.tripMember.delete({ where: { id: member.id } });
-    await recordAuditLog({
-      tripId,
-      userId: user.id,
-      action: "MEMBER_REMOVED",
-      entityType: "TripMember",
-      entityId: member.id,
-      details: { removedUserId: member.userId },
-    });
-
-    return apiSuccess({ removed: true });
+    const data = await collaborationService.removeMember(tripId, memberId, user.id);
+    return apiSuccess(data);
   } catch (error) {
     return handleApiError(error);
   }

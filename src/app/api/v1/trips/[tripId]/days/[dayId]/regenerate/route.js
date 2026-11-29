@@ -1,0 +1,25 @@
+import { requireAuth } from "@/lib/authorization";
+import { itineraryService } from "@/server/services/itinerary.service";
+import { verifyOriginCsrf } from "@/server/security/csrf";
+import { enforceRateLimit } from "@/lib/rate-limit";
+import { apiV1Success, handleV1ApiError, resolveRequestId } from "@/lib/response";
+
+export async function POST(request, { params }) {
+  const requestId = resolveRequestId(request);
+  try {
+    verifyOriginCsrf(request);
+    const user = await requireAuth();
+    await enforceRateLimit(`v1:regen-day:${user.id}`, 15, 300);
+    const { tripId, dayId } = await params;
+    const idempotencyKey = request.headers.get("idempotency-key")?.trim() || null;
+    const result = await itineraryService.regenerateDay(tripId, dayId, user.id, {
+      idempotencyKey,
+    });
+    return apiV1Success(result, { status: 202, requestId });
+  } catch (error) {
+    return handleV1ApiError(error, {
+      requestId,
+      route: "POST /api/v1/trips/[tripId]/days/[dayId]/regenerate",
+    });
+  }
+}

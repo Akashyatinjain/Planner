@@ -10,12 +10,13 @@ const ROLE_WEIGHT = {
 export class AuthzError extends Error {
   constructor(message, statusCode = 403) {
     super(message);
+    this.name = "AuthzError";
     this.statusCode = statusCode;
   }
 }
 
 /**
- * Require a valid, non-disabled authenticated user.
+ * Require a valid, active authenticated user.
  */
 export async function requireAuth() {
   const user = await getCurrentUser();
@@ -27,6 +28,7 @@ export async function requireAuth() {
 
 /**
  * Require global ADMIN role.
+ * Note: global admins cannot view private user trips unless explicitly added as a TripMember.
  */
 export async function requireAdmin() {
   const user = await requireAuth();
@@ -37,9 +39,10 @@ export async function requireAdmin() {
 }
 
 /**
- * Verify that the authenticated user has access to a trip with at least `minRole`.
+ * Verify that the authenticated user has direct ownership or explicit membership
+ * on a trip with at least `minRole`.
  * @param {string} tripId
- * @param {"VIEWER" | "EDITOR" | "OWNER"} minRole
+ * @param {"VIEWER" | "EDITOR" | "OWNER"} [minRole="VIEWER"]
  */
 export async function requireTripAccess(tripId, minRole = "VIEWER") {
   const user = await requireAuth();
@@ -63,8 +66,6 @@ export async function requireTripAccess(tripId, minRole = "VIEWER") {
     effectiveRole = "OWNER";
   } else if (trip.members.length > 0) {
     effectiveRole = trip.members[0].role === "OWNER" ? "EDITOR" : trip.members[0].role;
-  } else if (user.role === "ADMIN" && minRole === "VIEWER") {
-    effectiveRole = "VIEWER";
   }
 
   if (!effectiveRole || ROLE_WEIGHT[effectiveRole] < ROLE_WEIGHT[minRole]) {

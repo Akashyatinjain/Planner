@@ -33,7 +33,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           where: { email },
         });
 
-        if (!user || !user.passwordHash || user.isDisabled) {
+        if (!user || !user.passwordHash || user.isDisabled || user.deletedAt) {
           return null;
         }
 
@@ -49,18 +49,40 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           image: user.image,
           role: user.role,
           preferredCurrency: user.preferredCurrency,
+          sessionVersion: user.sessionVersion ?? 1,
         };
       },
     }),
   ],
+  callbacks: {
+    ...authConfig.callbacks,
+    async signIn({ user }) {
+      if (!user?.id) return true;
+      const record = await prisma.user.findUnique({
+        where: { id: user.id },
+        select: { isDisabled: true, deletedAt: true },
+      });
+      if (record && (record.isDisabled || record.deletedAt)) {
+        return false;
+      }
+      return true;
+    },
+  },
   events: {
     async createUser({ user }) {
-      // Ensure OAuth users start with verified email timestamp
+      // Ensure OAuth users start with verified email timestamp and normalized UserPreference
       if (user?.id) {
         await prisma.user.update({
           where: { id: user.id },
           data: { emailVerified: new Date() },
         });
+        await prisma.userPreference
+          .upsert({
+            where: { userId: user.id },
+            update: {},
+            create: { userId: user.id },
+          })
+          .catch(() => {});
       }
     },
   },
@@ -84,6 +106,8 @@ export async function getCurrentUser() {
       homeCity: true,
       role: true,
       isDisabled: true,
+      deletedAt: true,
+      sessionVersion: true,
       preferredCurrency: true,
       preferredLanguage: true,
       defaultBudget: true,
@@ -95,6 +119,12 @@ export async function getCurrentUser() {
       createdAt: true,
     },
   });
-  if (!user || user.isDisabled) return null;
+  if (!user || user.isDisabled || user.deletedAt) return null;
+  if (
+    session.user.sessionVersion !== undefined &&
+    user.sessionVersion !== session.user.sessionVersion
+  ) {
+    return null;
+  }
   return user;
 }

@@ -11,12 +11,17 @@ const patchSchema = z.object({
 export async function GET() {
   try {
     const user = await requireAuth();
-    const notifications = await prisma.notification.findMany({
-      where: { userId: user.id },
-      orderBy: { createdAt: "desc" },
-      take: 50,
-    });
-    return apiSuccess({ notifications });
+    const [notifications, unreadCount] = await Promise.all([
+      prisma.notification.findMany({
+        where: { userId: user.id },
+        orderBy: { createdAt: "desc" },
+        take: 50,
+      }),
+      prisma.notification.count({
+        where: { userId: user.id, isRead: false },
+      }),
+    ]);
+    return apiSuccess({ notifications, unreadCount });
   } catch (error) {
     return handleApiError(error);
   }

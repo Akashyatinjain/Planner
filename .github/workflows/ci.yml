@@ -7,19 +7,35 @@ on:
     branches: [main]
 
 jobs:
-  lint-test-build:
+  verify:
+    name: Lint, Test, Evaluate & Build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: "npm"
-      - run: npm ci
-      - run: npx prisma generate
-      - run: npm run lint
-      - run: npm test
-      - run: npm run build
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run unit and integration tests
+        run: npm test
+
+      - name: Run deterministic planner evaluation benchmark
+        run: npm run test:eval
+
+      - name: Build Next.js production bundle
+        run: npm run build
         env:
+          NEXT_PHASE: phase-production-build
           DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/tripcraft"
           AUTH_SECRET: "ci-build-secret-placeholder-32-chars-min"

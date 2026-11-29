@@ -1,0 +1,607 @@
+import { prisma } from "@/lib/db";
+import { requireTripAccess } from "@/lib/authorization";
+import { BadRequestError } from "@/lib/errors";
+import { calculateDurationDays } from "@/lib/utils";
+import { geocodeLocation } from "@/lib/geoapify";
+import { mulMoney, roundMoney } from "@/lib/money";
+import { recordAuditLog } from "@/lib/audit";
+import { cacheGet, cacheSet } from "@/lib/redis";
+import { mapTripSummaryDto, tripRepository } from "@/server/repositories/trip.repository";
+import { majorToMinor, normalizeBigInt, normalizeDecimal } from "@/server/repositories/base";
+import {
+  tripCreateSchema,
+  tripListQuerySchema,
+  tripStatusSchema,
+  tripUpdateSchema,
+} from "@/schemas/trip.schema";
+
+const DEFAULT_COVER_IMAGES = [
+  "https://images.unsplash.com/photo-1469854523086-cc02fe5d8800?auto=format&fit=crop&w=1200&q=80",
+  "https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?auto=format&fit=crop&w=1200&q=80",
+  "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=80",
+];
+
+function inferTimezone(country) {
+  const normalized = (country || "").toLowerCase();
+  if (normalized.includes("india")) return "Asia/Kolkata";
+  if (normalized.includes("japan")) return "Asia/Tokyo";
+  if (normalized.includes("thailand")) return "Asia/Bangkok";
+  if (normalized.includes("indonesia")) return "Asia/Makassar";
+  if (normalized.includes("united arab emirates") || normalized.includes("uae")) return "Asia/Dubai";
+  if (normalized.includes("france") || normalized.includes("italy") || normalized.includes("switzerland")) {
+    return "Europe/Paris";
+  }
+  if (normalized.includes("united kingdom") || normalized.includes("uk")) return "Europe/London";
+  if (normalized.includes("singapore")) return "Asia/Singapore";
+  return "Asia/Kolkata";
+}
+
+function computeAllocatedCategories(groupBudget, allocationPrefs) {
+  const weights = allocationPrefs || {
+    accommodationPct: 35,
+    foodPct: 20,
+    transportPct: 20,
+    activitiesPct: 15,
+    shoppingPct: 5,
+    emergencyPct: 5,
+  };
+  const totalWeight =
+    (weights.accommodationPct || 0) +
+      (weights.foodPct || 0) +
+      (weights.transportPct || 0) +
+      (weights.activitiesPct || 0) +
+      (weights.shoppingPct || 0) +
+      (weights.emergencyPct || 0) || 100;
+
+  return [
+    {
+      category: "ACCOMMODATION",
+      allocatedAmount: roundMoney((groupBudget * (weights.accommodationPct || 0)) / totalWeight),
+    },
+    {
+      category: "FOOD",
+      allocatedAmount: roundMoney((groupBudget * (weights.foodPct || 0)) / totalWeight),
+    },
+    {
+      category: "TRANSPORTATION",
+      allocatedAmount: roundMoney((groupBudget * (weights.transportPct || 0)) / totalWeight),
+    },
+    {
+      category: "ACTIVITIES",
+      allocatedAmount: roundMoney((groupBudget * (weights.activitiesPct || 0)) / totalWeight),
+    },
+    {
+      category: "SHOPPING",
+      allocatedAmount: roundMoney((groupBudget * (weights.shoppingPct || 0)) / totalWeight),
+    },
+    {
+      category: "EMERGENCY_FUND",
+      allocatedAmount: roundMoney((groupBudget * (weights.emergencyPct || 0)) / totalWeight),
+    },
+  ];
+}
+
+export const tripService = {
+  async listTrips(userId, rawQuery = {}) {
+    const query = tripListQuerySchema.parse(rawQuery);
+    const statusFilter =
+      query.status && query.status !== "ALL" ? tripStatusSchema.parse(query.status) : "ALL";
+
+    const sortMap = {
+      budget: "createdAt",
+      updated: "updatedAt",
+      created: "createdAt",
+      startDate: "startDate",
+    };
+
+    const result = await tripRepository.listForUser(userId, {
+      status: statusFilter,
+      search: query.q,
+      sort: sortMap[query.sort] || "startDate",
+      page: query.page,
+      limit: query.limit,
+    });
+
+    const tripIds = result.items.map((t) => t.id);
+    const expenseSums =
+      tripIds.length > 0
+        ? await prisma.expense.groupBy({
+            by: ["tripId"],
+            where: { tripId: { in: tripIds } },
+            _sum: { convertedAmount: true },
+          })
+        : [];
+    const spentMap = new Map(
+      expenseSums.map((s) => [s.tripId, normalizeDecimal(s._sum.convertedAmount || 0)])
+    );
+
+    return {
+      ...result,
+      items: result.items.map((t) => ({
+        ...t,
+        actualSpent: spentMap.get(t.id) || 0,
+      })),
+    };
+  },
+
+  async createTrip(userId, rawInput, { idempotencyKey = null } = {}) {
+    if (idempotencyKey) {
+      const cachedTripId = await cacheGet(`idem:trip:create:${userId}:${idempotencyKey}`);
+      if (cachedTripId) {
+        const existing = await this.getTrip(cachedTripId, userId);
+        return existing.trip;
+      }
+    }
+
+    const data = tripCreateSchema.parse(rawInput);
+    const startDate = new Date(data.startDate);
+    const endDate = new Date(data.endDate);
+    const durationDays = calculateDurationDays(startDate, endDate);
+
+    let destLat = data.destinationLat ?? null;
+    let destLng = data.destinationLng ?? null;
+    let destCountry = data.destinationCountry ?? null;
+    let destCity = data.destinationCity ?? null;
+
+    if (destLat === null || destLng === null) {
+      const geo = await geocodeLocation(data.destinationName);
+      if (geo) {
+        destLat = geo.latitude;
+        destLng = geo.longitude;
+        destCountry = destCountry || geo.country;
+        destCity = destCity || geo.city;
+      }
+    }
+
+    let originLat = data.originLat ?? null;
+    let originLng = data.originLng ?? null;
+    if (originLat === null || originLng === null) {
+      const geoOrigin = await geocodeLocation(data.originName);
+      if (geoOrigin) {
+        originLat = geoOrigin.latitude;
+        originLng = geoOrigin.longitude;
+      }
+    }
+
+    const totalTravellers = data.adultsCount + data.childrenCount;
+    const groupBudget = data.isPerPersonBudget
+      ? roundMoney(mulMoney(data.totalBudget, totalTravellers))
+      : roundMoney(data.totalBudget);
+
+    const searchToken = data.destinationCity || data.destinationName.split(",")[0];
+    const matchedDest = await prisma.destination.findFirst({
+      where: {
+        OR: [
+          { name: { contains: searchToken, mode: "insensitive" } },
+          { city: { contains: searchToken, mode: "insensitive" } },
+        ],
+      },
+      select: { id: true, coverImage: true },
+    });
+
+    const title =
+      data.title ||
+      `${data.destinationCity || data.destinationName.split(",")[0]} ${durationDays}-Day Escape`;
+    const timezone = data.timezone || inferTimezone(destCountry);
+
+    const instructionsCombined = [
+      data.additionalInstructions || "",
+      data.preferredEndTime ? `Preferred day end time: ${data.preferredEndTime}.` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    const destinations = [
+      {
+        name: data.destinationName,
+        city: destCity,
+        country: destCountry,
+        latitude: destLat,
+        longitude: destLng,
+        timezone,
+      },
+      ...(Array.isArray(data.additionalDestinations)
+        ? data.additionalDestinations
+            .map((stop) => (typeof stop === "string" ? { name: stop } : stop))
+            .filter((s) => s?.name)
+        : []),
+    ];
+
+    const trip = await tripRepository.createWithDefaults({
+      data: {
+        title,
+        coverImage:
+          matchedDest?.coverImage ||
+          DEFAULT_COVER_IMAGES[Math.floor(Math.random() * DEFAULT_COVER_IMAGES.length)],
+        originName: data.originName,
+        originLat,
+        originLng,
+        destinationName: data.destinationName,
+        destinationCountry: destCountry,
+        destinationCity: destCity,
+        destinationLat: destLat,
+        destinationLng: destLng,
+        additionalDestinations: data.additionalDestinations || [],
+        isRoundTrip: data.isRoundTrip,
+        startDate,
+        endDate,
+        timezone,
+        localStartDate: data.startDate.slice(0, 10),
+        localEndDate: data.endDate.slice(0, 10),
+        flexibleDates: data.flexibleDates,
+        durationDays,
+        arrivalTime: data.arrivalTime || null,
+        departureTime: data.departureTime || null,
+        travellerType: data.travellerType,
+        adultsCount: data.adultsCount,
+        childrenCount: data.childrenCount,
+        totalBudget: groupBudget,
+        currency: data.currency,
+        isPerPersonBudget: data.isPerPersonBudget,
+        travelStyle: data.travelStyle,
+        includesTransport: data.includesTransport,
+        includesAccommodation: data.includesAccommodation,
+        allocationPrefs: data.allocationPrefs || {},
+        interests: data.interests,
+        transportModes: data.transportModes,
+        accommodationPrefs: data.accommodationPrefs,
+        pace: data.pace,
+        accessibilityNeeds: data.accessibilityNeeds || null,
+        dietaryPrefs: data.dietaryPrefs,
+        mustVisit: data.mustVisit,
+        placesToAvoid: data.placesToAvoid,
+        maxDailyTravelMinutes: data.maxDailyTravelMinutes ?? null,
+        preferredWakeTime: data.preferredWakeTime || null,
+        additionalInstructions: instructionsCombined || null,
+        status: data.status,
+        ownerId: userId,
+        destinationId: matchedDest?.id || null,
+      },
+      destinations,
+      budgetCategories: computeAllocatedCategories(groupBudget, data.allocationPrefs),
+    });
+
+    if (Array.isArray(data.existingReservations) && data.existingReservations.length > 0) {
+      await prisma.reservationReference.createMany({
+        data: data.existingReservations.map((r) => ({
+          tripId: trip.id,
+          entityType: r.entityType,
+          title: r.title,
+          provider: r.provider || null,
+          confirmationCode: r.confirmationCode || null,
+          referenceUrl: r.referenceUrl || null,
+          detailsJson: r.notes ? { notes: r.notes } : undefined,
+        })),
+      });
+    }
+
+    await recordAuditLog({
+      tripId: trip.id,
+      userId,
+      action: "TRIP_CREATED",
+      entityType: "TRIP",
+      entityId: trip.id,
+      details: { title: trip.title, destination: trip.destinationName, status: trip.status },
+    });
+
+    if (idempotencyKey) {
+      await cacheSet(`idem:trip:create:${userId}:${idempotencyKey}`, trip.id, 300);
+    }
+
+    return trip;
+  },
+
+  async getTrip(tripId, _userId) {
+    const { role } = await requireTripAccess(tripId, "VIEWER");
+    const trip = await prisma.trip.findUnique({
+      where: { id: tripId },
+      include: {
+        owner: { select: { id: true, name: true, email: true, image: true } },
+        members: {
+          include: { user: { select: { id: true, name: true, email: true, image: true } } },
+        },
+        destinations: { orderBy: { orderIndex: "asc" } },
+        reservations: { orderBy: { createdAt: "asc" } },
+        days: {
+          orderBy: { dayNumber: "asc" },
+          include: {
+            activities: { orderBy: { sortOrder: "asc" } },
+            routeSegments: { orderBy: { sortOrder: "asc" } },
+          },
+        },
+        budget: true,
+        budgetCategories: true,
+        expenses: {
+          orderBy: { expenseDate: "desc" },
+          include: {
+            paidBy: { select: { id: true, name: true, image: true } },
+            splits: {
+              include: { user: { select: { id: true, name: true, image: true } } },
+            },
+          },
+        },
+      },
+    });
+
+    return {
+      role,
+      trip: {
+        ...mapTripSummaryDto(trip),
+        days: trip.days.map((d) => ({
+          ...d,
+          estimatedCost: normalizeDecimal(d.estimatedCost),
+          activities: d.activities.map((a) => ({
+            ...a,
+            estimatedCost: normalizeDecimal(a.estimatedCost),
+            estimatedCostMinor: normalizeBigInt(a.estimatedCostMinor) || majorToMinor(a.estimatedCost),
+          })),
+        })),
+        budgetCategories: trip.budgetCategories.map((b) => ({
+          ...b,
+          allocatedAmount: normalizeDecimal(b.allocatedAmount),
+          allocatedMinor: normalizeBigInt(b.allocatedMinor) || majorToMinor(b.allocatedAmount),
+        })),
+        expenses: trip.expenses.map((e) => ({
+          ...e,
+          amount: normalizeDecimal(e.amount),
+          amountMinor: normalizeBigInt(e.amountMinor) || majorToMinor(e.amount),
+          convertedAmount: normalizeDecimal(e.convertedAmount),
+          convertedAmountMinor:
+            normalizeBigInt(e.convertedAmountMinor) || majorToMinor(e.convertedAmount),
+          exchangeRate: Number(e.exchangeRate),
+          splits: e.splits.map((s) => ({
+            ...s,
+            owedAmount: normalizeDecimal(s.owedAmount),
+            owedAmountMinor: normalizeBigInt(s.owedAmountMinor) || majorToMinor(s.owedAmount),
+            shareValue: Number(s.shareValue),
+          })),
+        })),
+      },
+    };
+  },
+
+  async updateTrip(tripId, userId, rawInput) {
+    const { trip } = await requireTripAccess(tripId, "EDITOR");
+    const parsed = tripUpdateSchema.parse(rawInput);
+
+    const { expectedVersion, startDate, endDate, allocationPrefs, ...fields } = parsed;
+    const patchData = {
+      ...fields,
+      ...(allocationPrefs !== undefined ? { allocationPrefs } : {}),
+    };
+
+    if (startDate !== undefined || endDate !== undefined) {
+      const start = startDate === undefined ? trip.startDate : new Date(startDate);
+      const end = endDate === undefined ? trip.endDate : new Date(endDate);
+      if (end < start) {
+        throw new BadRequestError("Return date cannot precede departure date.");
+      }
+      patchData.startDate = start;
+      patchData.endDate = end;
+      patchData.localStartDate = start.toISOString().slice(0, 10);
+      patchData.localEndDate = end.toISOString().slice(0, 10);
+      patchData.durationDays = calculateDurationDays(start, end);
+    }
+
+    const updated = await tripRepository.updateOptimistic(
+      tripId,
+      expectedVersion ?? trip.version,
+      patchData
+    );
+
+    await recordAuditLog({
+      tripId,
+      userId,
+      action: "TRIP_UPDATED",
+      entityType: "TRIP",
+      entityId: tripId,
+      details: { updatedFields: Object.keys(fields) },
+    });
+
+    return updated;
+  },
+
+  async duplicateTrip(tripId, userId) {
+    await requireTripAccess(tripId, "VIEWER");
+    const source = await prisma.trip.findUnique({
+      where: { id: tripId },
+      include: {
+        destinations: { orderBy: { orderIndex: "asc" } },
+        budgetCategories: true,
+        days: {
+          orderBy: { dayNumber: "asc" },
+          include: { activities: { orderBy: { sortOrder: "asc" } } },
+        },
+      },
+    });
+
+    const cloned = await prisma.$transaction(async (tx) => {
+      const created = await tx.trip.create({
+        data: {
+          title: `${source.title} (Copy)`,
+          summary: source.summary,
+          coverImage: source.coverImage,
+          originName: source.originName,
+          originLat: source.originLat,
+          originLng: source.originLng,
+          destinationName: source.destinationName,
+          destinationCountry: source.destinationCountry,
+          destinationCity: source.destinationCity,
+          destinationLat: source.destinationLat,
+          destinationLng: source.destinationLng,
+          additionalDestinations: source.additionalDestinations,
+          isRoundTrip: source.isRoundTrip,
+          startDate: source.startDate,
+          endDate: source.endDate,
+          timezone: source.timezone,
+          localStartDate: source.localStartDate,
+          localEndDate: source.localEndDate,
+          flexibleDates: source.flexibleDates,
+          durationDays: source.durationDays,
+          travellerType: source.travellerType,
+          adultsCount: source.adultsCount,
+          childrenCount: source.childrenCount,
+          totalBudget: source.totalBudget,
+          totalBudgetMinor: source.totalBudgetMinor,
+          estimatedTotalCost: source.estimatedTotalCost,
+          estimatedTotalMinor: source.estimatedTotalMinor,
+          currency: source.currency,
+          isPerPersonBudget: source.isPerPersonBudget,
+          travelStyle: source.travelStyle,
+          includesTransport: source.includesTransport,
+          includesAccommodation: source.includesAccommodation,
+          allocationPrefs: source.allocationPrefs,
+          interests: source.interests,
+          transportModes: source.transportModes,
+          accommodationPrefs: source.accommodationPrefs,
+          pace: source.pace,
+          dietaryPrefs: source.dietaryPrefs,
+          mustVisit: source.mustVisit,
+          placesToAvoid: source.placesToAvoid,
+          maxDailyTravelMinutes: source.maxDailyTravelMinutes,
+          preferredWakeTime: source.preferredWakeTime,
+          additionalInstructions: source.additionalInstructions,
+          status: "PLANNING",
+          ownerId: userId,
+          destinationId: source.destinationId,
+        },
+      });
+
+      await tx.tripMember.create({
+        data: { tripId: created.id, userId, role: "OWNER" },
+      });
+
+      const budget = await tx.budget.create({
+        data: {
+          tripId: created.id,
+          plannedMinor: created.totalBudgetMinor,
+          estimatedMinor: created.estimatedTotalMinor,
+          currency: created.currency,
+          isPerPerson: created.isPerPersonBudget,
+          includesTransport: created.includesTransport,
+          includesAccommodation: created.includesAccommodation,
+        },
+      });
+
+      if (source.budgetCategories.length > 0) {
+        await tx.budgetCategory.createMany({
+          data: source.budgetCategories.map((c) => ({
+            tripId: created.id,
+            budgetId: budget.id,
+            category: c.category,
+            allocatedAmount: c.allocatedAmount,
+            allocatedMinor: c.allocatedMinor,
+            warningThreshold: c.warningThreshold,
+          })),
+        });
+      }
+
+      if (source.destinations.length > 0) {
+        await tx.tripDestination.createMany({
+          data: source.destinations.map((d) => ({
+            tripId: created.id,
+            placeReferenceId: d.placeReferenceId,
+            name: d.name,
+            city: d.city,
+            country: d.country,
+            latitude: d.latitude,
+            longitude: d.longitude,
+            timezone: d.timezone,
+            orderIndex: d.orderIndex,
+            isPrimary: d.isPrimary,
+          })),
+        });
+      }
+
+      for (const day of source.days) {
+        const clonedDay = await tx.itineraryDay.create({
+          data: {
+            tripId: created.id,
+            dayNumber: day.dayNumber,
+            date: day.date,
+            localDate: day.localDate,
+            timezone: day.timezone,
+            title: day.title,
+            description: day.description,
+            estimatedCost: day.estimatedCost,
+            estimatedTravelTimeMin: day.estimatedTravelTimeMin,
+            routeDistanceKm: day.routeDistanceKm,
+            routeDurationMin: day.routeDurationMin,
+          },
+        });
+        if (day.activities.length > 0) {
+          await tx.activity.createMany({
+            data: day.activities.map((a) => ({
+              dayId: clonedDay.id,
+              tripId: created.id,
+              placeReferenceId: a.placeReferenceId,
+              title: a.title,
+              description: a.description,
+              activityType: a.activityType,
+              placeId: a.placeId,
+              locationName: a.locationName,
+              address: a.address,
+              latitude: a.latitude,
+              longitude: a.longitude,
+              localDate: a.localDate,
+              startTime: a.startTime,
+              endTime: a.endTime,
+              startMinute: a.startMinute,
+              endMinute: a.endMinute,
+              durationMinutes: a.durationMinutes,
+              estimatedCost: a.estimatedCost,
+              estimatedCostMinor: a.estimatedCostMinor,
+              currency: a.currency,
+              costBasis: a.costBasis,
+              transportationMode: a.transportationMode,
+              openingHours: a.openingHours,
+              openingHoursStatus: a.openingHoursStatus,
+              verificationStatus: a.verificationStatus,
+              sortOrder: a.sortOrder,
+              timeSlot: a.timeSlot,
+            })),
+          });
+        }
+      }
+
+      return created;
+    });
+
+    await recordAuditLog({
+      tripId: cloned.id,
+      userId,
+      action: "TRIP_DUPLICATED",
+      entityType: "TRIP",
+      entityId: cloned.id,
+      details: { sourceTripId: tripId },
+    });
+
+    return mapTripSummaryDto(cloned);
+  },
+
+  async archiveTrip(tripId, userId) {
+    await requireTripAccess(tripId, "OWNER");
+    const archived = await tripRepository.archiveTrip(tripId);
+    await recordAuditLog({
+      tripId,
+      userId,
+      action: "TRIP_ARCHIVED",
+      entityType: "TRIP",
+      entityId: tripId,
+    });
+    return archived;
+  },
+
+  async deleteTrip(tripId, userId) {
+    const { trip } = await requireTripAccess(tripId, "OWNER");
+    await recordAuditLog({
+      userId,
+      action: "TRIP_DELETED",
+      entityType: "TRIP",
+      entityId: tripId,
+      details: { title: trip.title, destination: trip.destinationName },
+    });
+    await tripRepository.deleteTrip(tripId);
+    return { deleted: true, id: tripId };
+  },
+};

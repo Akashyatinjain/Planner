@@ -6,9 +6,13 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
 import {
+  AlertTriangle,
   Bot,
   Check,
+  Clock,
   Loader2,
+  MinusCircle,
+  PlusCircle,
   RefreshCw,
   Send,
   Sparkles,
@@ -28,22 +32,29 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { apiRequest } from "@/lib/api-client";
 import { formatMoney } from "@/lib/money";
 
 const SUGGESTED_PROMPTS = [
   "Reduce my budget by 2000",
-  "Add more adventure activities",
+  "Validate my itinerary for conflicts",
   "Find nearby local food restaurants",
   "Optimize Day 1 route",
+  "Check weather or India travel advisories",
   "Suggest what to pack",
-  "Reschedule outdoor activities if bad weather is expected",
 ];
 
-export function AssistantClient({ trips, initialTripId = "", initialMessages = [] }) {
+export function AssistantClient({
+  trips,
+  initialTripId = "",
+  initialConversationId = null,
+  initialMessages = [],
+}) {
   const router = useRouter();
   const [selectedTripId, setSelectedTripId] = useState(
     initialTripId || trips[0]?.id || "NONE"
   );
+  const [conversationId, setConversationId] = useState(initialConversationId);
   const [messages, setMessages] = useState(initialMessages);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -57,16 +68,28 @@ export function AssistantClient({ trips, initialTripId = "", initialMessages = [
   }, [messages]);
 
   async function loadHistory(tripId) {
-    const query = tripId && tripId !== "NONE" ? `?tripId=${encodeURIComponent(tripId)}` : "";
-    const res = await fetch(`/api/assistant/chat${query}`);
-    const json = await res.json();
-    if (res.ok) {
-      setMessages(json.data.messages || []);
+    const activeTripId = tripId && tripId !== "NONE" ? tripId : "";
+    const query = activeTripId ? `?tripId=${encodeURIComponent(activeTripId)}` : "";
+    try {
+      const listRes = await apiRequest(`/api/v1/assistant/conversations${query}`);
+      const conv = listRes.conversations?.[0];
+      if (!conv) {
+        setConversationId(null);
+        setMessages([]);
+        return;
+      }
+      const detail = await apiRequest(`/api/v1/assistant/conversations/${conv.id}`);
+      setConversationId(detail.conversation.id);
+      setMessages(detail.conversation.messages || []);
+    } catch {
+      setConversationId(null);
+      setMessages([]);
     }
   }
 
   async function handleTripChange(newId) {
     setSelectedTripId(newId);
+    setConversationId(null);
     await loadHistory(newId);
   }
 
@@ -85,38 +108,42 @@ export function AssistantClient({ trips, initialTripId = "", initialMessages = [
     setMessages((prev) => [...prev, optimisticUserMsg]);
 
     try {
-      const res = await fetch("/api/assistant/chat", {
+      const data = await apiRequest("/api/v1/assistant/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        body: {
           tripId: selectedTripId === "NONE" ? null : selectedTripId,
+          conversationId,
           message: content,
-        }),
+        },
       });
-      const json = await res.json();
-      if (!res.ok) {
-        toast.error(json.error || "Assistant request failed.");
-        return;
-      }
+      setConversationId(data.conversationId || conversationId);
       setMessages((prev) => [
         ...prev.filter((m) => m.id !== optimisticUserMsg.id),
-        json.data.userMessage,
-        json.data.assistantMessage,
+        data.userMessage,
+        data.assistantMessage,
       ]);
+    } catch (error) {
+      setMessages((prev) => prev.filter((m) => m.id !== optimisticUserMsg.id));
+      toast.error(error.message || "Assistant request failed.");
     } finally {
       setSending(false);
     }
   }
 
   async function handleClear() {
-    const query =
-      selectedTripId && selectedTripId !== "NONE"
-        ? `?tripId=${encodeURIComponent(selectedTripId)}`
-        : "";
-    const res = await fetch(`/api/assistant/chat${query}`, { method: "DELETE" });
-    if (res.ok) {
+    if (!conversationId) {
+      setMessages([]);
+      return;
+    }
+    try {
+      await apiRequest(`/api/v1/assistant/conversations/${conversationId}`, {
+        method: "DELETE",
+      });
+      setConversationId(null);
       setMessages([]);
       toast.success("Conversation cleared.");
+    } catch (error) {
+      toast.error(error.message || "Could not clear conversation.");
     }
   }
 
@@ -129,20 +156,18 @@ export function AssistantClient({ trips, initialTripId = "", initialMessages = [
   async function handleDecision(messageId, decision) {
     setApplyingId(messageId);
     try {
-      const res = await fetch("/api/assistant/apply", {
+      await apiRequest(`/api/v1/assistant/proposals/${messageId}/apply`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messageId, decision }),
+        body: { decision },
       });
-      const json = await res.json();
-      if (!res.ok) {
-        toast.error(json.error || "Could not process decision.");
-        return;
-      }
       setMessages((prev) =>
         prev.map((m) =>
           m.id === messageId
-            ? { ...m, actionStatus: decision === "CONFIRM" ? "APPLIED" : "DISMISSED" }
+            ? {
+                ...m,
+                actionStatus: decision === "CONFIRM" ? "APPLIED" : "DISMISSED",
+                proposalStatus: decision === "CONFIRM" ? "APPLIED" : "DISMISSED",
+              }
             : m
         )
       );
@@ -150,6 +175,8 @@ export function AssistantClient({ trips, initialTripId = "", initialMessages = [
         toast.success("Changes applied to your trip!");
         router.refresh();
       }
+    } catch (error) {
+      toast.error(error.message || "Could not process decision.");
     } finally {
       setApplyingId(null);
     }
@@ -166,7 +193,7 @@ export function AssistantClient({ trips, initialTripId = "", initialMessages = [
           <div className="min-w-0">
             <h1 className="font-display text-lg font-bold">AI Travel Assistant</h1>
             <p className="text-xs text-muted-foreground">
-              Context-aware trip modifications with preview before saving.
+              Tool-verified trip edits with full cost, route &amp; constraint diff preview before saving.
             </p>
           </div>
         </div>
@@ -217,7 +244,7 @@ export function AssistantClient({ trips, initialTripId = "", initialMessages = [
       <Card className="flex-1 overflow-y-auto">
         <CardContent className="space-y-4 p-5">
           {messages.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-center space-y-4">
+            <div className="flex flex-col items-center justify-center space-y-4 py-12 text-center">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-primary dark:bg-emerald-950/60">
                 <Sparkles className="h-7 w-7" />
               </div>
@@ -227,7 +254,7 @@ export function AssistantClient({ trips, initialTripId = "", initialMessages = [
                 </h2>
                 <p className="text-sm text-muted-foreground">
                   {selectedTrip
-                    ? `Currently inspecting "${selectedTrip.title}". Ask me to optimize routes, adjust budgets, check weather, or suggest local food.`
+                    ? `Currently inspecting "${selectedTrip.title}". Ask me to validate schedules, optimize routes, adjust budgets, or check weather.`
                     : "Choose a trip above or ask a general planning question."}
                 </p>
               </div>
@@ -245,108 +272,158 @@ export function AssistantClient({ trips, initialTripId = "", initialMessages = [
               </div>
             </div>
           ) : (
-            messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`flex gap-3 ${msg.role === "USER" ? "justify-end" : "justify-start"}`}
-              >
-                {msg.role === "ASSISTANT" && (
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-white">
-                    <Bot className="h-4 w-4" />
-                  </div>
-                )}
+            messages.map((msg) => {
+              const proposal = msg.proposalJson || msg.proposedAction;
+              const status = msg.proposalStatus || msg.actionStatus;
+              const diff = proposal?.diff;
 
+              return (
                 <div
-                  className={`max-w-2xl space-y-3 rounded-2xl px-4 py-3 text-sm ${
-                    msg.role === "USER"
-                      ? "bg-primary text-white"
-                      : "border border-border bg-background text-foreground"
-                  }`}
+                  key={msg.id}
+                  className={`flex gap-3 ${msg.role === "USER" ? "justify-end" : "justify-start"}`}
                 >
-                  {Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {msg.toolCalls.map((tool) => (
-                        <Badge key={tool} variant="muted" className="gap-1 text-[10px]">
-                          <Wrench className="h-2.5 w-2.5" />
-                          {tool}
-                        </Badge>
-                      ))}
+                  {msg.role === "ASSISTANT" && (
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-white">
+                      <Bot className="h-4 w-4" />
                     </div>
                   )}
 
-                  <div className="prose prose-sm max-w-none dark:prose-invert">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
-                  </div>
-
-                  {/* Proposed Change Preview & Confirmation */}
-                  {msg.proposedAction && (
-                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs space-y-2.5 dark:border-emerald-900 dark:bg-emerald-950/40">
-                      <div className="font-semibold text-foreground">
-                        Proposed Change: {msg.proposedAction.summary}
+                  <div
+                    className={`max-w-2xl space-y-3 rounded-2xl px-4 py-3 text-sm ${
+                      msg.role === "USER"
+                        ? "bg-primary text-white"
+                        : "border border-border bg-background text-foreground"
+                    }`}
+                  >
+                    {Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {msg.toolCalls.map((tool) => (
+                          <Badge key={tool} variant="muted" className="gap-1 text-[10px]">
+                            <Wrench className="h-2.5 w-2.5" />
+                            {tool}
+                          </Badge>
+                        ))}
                       </div>
+                    )}
 
-                      {msg.proposedAction.beforeCost !== undefined &&
-                        msg.proposedAction.afterCost !== undefined &&
-                        selectedTrip && (
-                          <div className="flex items-center gap-3 text-muted-foreground">
+                    <div className="prose prose-sm max-w-none dark:prose-invert">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                    </div>
+
+                    {proposal && (
+                      <div className="space-y-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs dark:border-emerald-900 dark:bg-emerald-950/40">
+                        <div className="font-semibold text-foreground">
+                          Proposed Change: {proposal.summary}
+                        </div>
+
+                        {proposal.beforeCost != null && proposal.afterCost != null && selectedTrip && (
+                          <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
                             <span>
                               Before:{" "}
                               <strong className="text-foreground">
-                                {formatMoney(msg.proposedAction.beforeCost, selectedTrip.currency)}
+                                {formatMoney(proposal.beforeCost, selectedTrip.currency)}
                               </strong>
                             </span>
                             <span>→</span>
                             <span>
                               After:{" "}
                               <strong className="text-primary">
-                                {formatMoney(msg.proposedAction.afterCost, selectedTrip.currency)}
+                                {formatMoney(proposal.afterCost, selectedTrip.currency)}
                               </strong>
                             </span>
+                            {diff?.budgetDelta != null && (
+                              <Badge variant="outline">
+                                Δ {diff.budgetDelta >= 0 ? "+" : ""}
+                                {formatMoney(diff.budgetDelta, selectedTrip.currency)}
+                              </Badge>
+                            )}
                           </div>
                         )}
 
-                      {msg.actionStatus === "APPLIED" ? (
-                        <Badge variant="success">Applied to Trip</Badge>
-                      ) : msg.actionStatus === "DISMISSED" ? (
-                        <Badge variant="muted">Dismissed</Badge>
-                      ) : (
-                        <div className="flex gap-2">
-                          <Button
-                            size="sm"
-                            onClick={() => handleDecision(msg.id, "CONFIRM")}
-                            disabled={applyingId === msg.id}
-                            className="h-7 gap-1 text-xs"
-                          >
-                            {applyingId === msg.id ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <Check className="h-3 w-3" />
-                            )}
-                            Confirm &amp; Apply
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => handleDecision(msg.id, "DISMISS")}
-                            disabled={applyingId === msg.id}
-                            className="h-7 gap-1 text-xs"
-                          >
-                            <X className="h-3 w-3" />
-                            Dismiss
-                          </Button>
-                        </div>
-                      )}
+                        {diff?.travelTimeDeltaMin ? (
+                          <div className="flex items-center gap-1.5 text-muted-foreground">
+                            <Clock className="h-3.5 w-3.5 text-primary" />
+                            <span>
+                              Estimated travel time change:{" "}
+                              <strong>{diff.travelTimeDeltaMin} min</strong>
+                            </span>
+                          </div>
+                        ) : null}
+
+                        {diff?.addedPlaces?.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {diff.addedPlaces.map((p) => (
+                              <Badge key={p} variant="success" className="gap-1">
+                                <PlusCircle className="h-3 w-3" /> {p}
+                              </Badge>
+                            ))}
+                          </div>
+                        )}
+
+                        {diff?.removedPlaces?.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {diff.removedPlaces.map((p) => (
+                              <Badge key={p} variant="destructive" className="gap-1">
+                                <MinusCircle className="h-3 w-3" /> {p}
+                              </Badge>
+                            ))}
+                          </div>
+                        )}
+
+                        {diff?.constraintWarnings?.length > 0 && (
+                          <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-2 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">
+                            {diff.constraintWarnings.map((w, idx) => (
+                              <p key={idx} className="flex items-center gap-1.5">
+                                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                <span>{w}</span>
+                              </p>
+                            ))}
+                          </div>
+                        )}
+
+                        {status === "APPLIED" ? (
+                          <Badge variant="success">Applied to Trip</Badge>
+                        ) : status === "DISMISSED" ? (
+                          <Badge variant="muted">Dismissed</Badge>
+                        ) : (
+                          <div className="flex gap-2">
+                            <Button
+                              size="sm"
+                              onClick={() => handleDecision(msg.id, "CONFIRM")}
+                              disabled={applyingId === msg.id}
+                              className="h-7 gap-1 text-xs"
+                            >
+                              {applyingId === msg.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Check className="h-3 w-3" />
+                              )}
+                              Confirm &amp; Apply
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleDecision(msg.id, "DISMISS")}
+                              disabled={applyingId === msg.id}
+                              className="h-7 gap-1 text-xs"
+                            >
+                              <X className="h-3 w-3" />
+                              Dismiss
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {msg.role === "USER" && (
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-foreground">
+                      <User className="h-4 w-4" />
                     </div>
                   )}
                 </div>
-
-                {msg.role === "USER" && (
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-foreground">
-                    <User className="h-4 w-4" />
-                  </div>
-                )}
-              </div>
-            ))
+              );
+            })
           )}
           <div ref={bottomRef} />
         </CardContent>
@@ -361,9 +438,10 @@ export function AssistantClient({ trips, initialTripId = "", initialMessages = [
         className="flex gap-2 rounded-2xl border border-border bg-card p-3"
       >
         <Input
+          aria-label="Ask TripCraft AI assistant"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask TripCraft AI to refine activities, check weather, optimize routes, or reduce costs..."
+          placeholder="Ask TripCraft AI to validate schedules, check weather/India advisories, optimize routes, or reduce costs..."
           disabled={sending}
         />
         <Button type="submit" disabled={sending || !input.trim()} className="gap-1.5">

@@ -1,33 +1,13 @@
-import { z } from "zod";
-import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/authorization";
-import { apiError, apiSuccess, handleApiError, readJson } from "@/lib/api-response";
-
-const profileUpdateSchema = z.object({
-  name: z.string().trim().min(2).max(80).optional(),
-  bio: z.string().trim().max(500).nullable().optional(),
-  homeCity: z.string().trim().max(120).nullable().optional(),
-  image: z.string().url().nullable().optional(),
-  preferredCurrency: z.string().min(3).max(5).optional(),
-  preferredLanguage: z.string().min(2).max(10).optional(),
-  defaultBudget: z.union([z.number().nonnegative(), z.string(), z.null()]).optional(),
-  travelInterests: z.array(z.string()).max(20).optional(),
-  preferredTransport: z.array(z.string()).max(12).optional(),
-  dietaryPreferences: z.array(z.string()).max(12).optional(),
-  accommodationPrefs: z.array(z.string()).max(12).optional(),
-  notificationPrefs: z
-    .object({
-      emailInvitations: z.boolean().optional(),
-      emailItineraryUpdates: z.boolean().optional(),
-      emailBudgetWarnings: z.boolean().optional(),
-      inAppAll: z.boolean().optional(),
-    })
-    .optional(),
-});
+import { userService } from "@/server/services/user.service";
+import { verifyOriginCsrf } from "@/server/security/csrf";
+import { enforceRateLimit } from "@/lib/rate-limit";
+import { apiSuccess, handleApiError, readJson } from "@/lib/api-response";
 
 export async function GET() {
   try {
-    const user = await requireAuth();
+    const authUser = await requireAuth();
+    const user = await userService.getMe(authUser.id);
     return apiSuccess({ user });
   } catch (error) {
     return handleApiError(error);
@@ -36,41 +16,12 @@ export async function GET() {
 
 export async function PATCH(request) {
   try {
-    const user = await requireAuth();
+    verifyOriginCsrf(request);
+    const authUser = await requireAuth();
+    await enforceRateLimit(`user-profile:${authUser.id}`, 30, 60);
     const body = await readJson(request);
-    const parsed = profileUpdateSchema.parse(body);
-
-    const updateData = { ...parsed };
-    if (parsed.defaultBudget !== undefined) {
-      updateData.defaultBudget =
-        parsed.defaultBudget === null || parsed.defaultBudget === ""
-          ? null
-          : Number(parsed.defaultBudget);
-    }
-
-    const updated = await prisma.user.update({
-      where: { id: user.id },
-      data: updateData,
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        image: true,
-        bio: true,
-        homeCity: true,
-        role: true,
-        preferredCurrency: true,
-        preferredLanguage: true,
-        defaultBudget: true,
-        travelInterests: true,
-        preferredTransport: true,
-        dietaryPreferences: true,
-        accommodationPrefs: true,
-        notificationPrefs: true,
-      },
-    });
-
-    return apiSuccess({ user: updated });
+    const user = await userService.updateMe(authUser.id, body);
+    return apiSuccess({ user });
   } catch (error) {
     return handleApiError(error);
   }
@@ -78,17 +29,12 @@ export async function PATCH(request) {
 
 export async function DELETE(request) {
   try {
-    const user = await requireAuth();
-    const body = await readJson(request, { optional: true });
-    if (body?.confirmation !== "DELETE") {
-      return apiError('Please type "DELETE" to confirm account deletion.', 400);
-    }
-
-    await prisma.user.delete({
-      where: { id: user.id },
-    });
-
-    return apiSuccess({ message: "Account and associated personal records deleted." });
+    verifyOriginCsrf(request);
+    const authUser = await requireAuth();
+    await enforceRateLimit(`user-delete:${authUser.id}`, 5, 300);
+    const body = await readJson(request);
+    const result = await userService.deleteAccount(authUser.id, body);
+    return apiSuccess(result);
   } catch (error) {
     return handleApiError(error);
   }

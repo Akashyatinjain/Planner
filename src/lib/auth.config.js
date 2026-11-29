@@ -5,6 +5,7 @@ const PROTECTED_PREFIXES = [
   "/trips",
   "/assistant",
   "/wishlist",
+  "/saved",
   "/notifications",
   "/profile",
   "/settings",
@@ -56,6 +57,7 @@ export const authConfig = {
         token.id = user.id;
         token.role = user.role || "USER";
         token.preferredCurrency = user.preferredCurrency || "INR";
+        token.sessionVersion = user.sessionVersion ?? 1;
         token.image = user.image || token.picture || null;
       }
       if (trigger === "update" && session) {
@@ -63,6 +65,9 @@ export const authConfig = {
         if (session.image !== undefined) token.image = session.image;
         if (session.preferredCurrency !== undefined) {
           token.preferredCurrency = session.preferredCurrency;
+        }
+        if (session.sessionVersion !== undefined) {
+          token.sessionVersion = session.sessionVersion;
         }
       }
       return token;
@@ -72,6 +77,7 @@ export const authConfig = {
         session.user.id = token.id;
         session.user.role = token.role || "USER";
         session.user.preferredCurrency = token.preferredCurrency || "INR";
+        session.user.sessionVersion = token.sessionVersion ?? 1;
         if (token.image !== undefined) {
           session.user.image = token.image;
         }

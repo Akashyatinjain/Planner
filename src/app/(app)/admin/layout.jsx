@@ -1,6 +1,14 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Shield, Users, Map, BarChart3, Cpu, Settings } from "lucide-react";
+import {
+  Shield,
+  Users,
+  Briefcase,
+  Map,
+  BarChart3,
+  FileText,
+  Settings,
+} from "lucide-react";
 import { getCurrentUser } from "@/lib/auth";
 
 export default async function AdminLayout({ children }) {
@@ -12,9 +20,10 @@ export default async function AdminLayout({ children }) {
   const links = [
     { href: "/admin", label: "Overview", icon: Shield },
     { href: "/admin/users", label: "Users", icon: Users },
+    { href: "/admin/trips", label: "Trips (Telemetry)", icon: Briefcase },
     { href: "/admin/destinations", label: "Destinations", icon: Map },
-    { href: "/admin/reports", label: "Reports", icon: BarChart3 },
-    { href: "/admin/api-usage", label: "API Usage", icon: Cpu },
+    { href: "/admin/analytics", label: "Analytics", icon: BarChart3 },
+    { href: "/admin/logs", label: "Logs", icon: FileText },
     { href: "/admin/settings", label: "System Settings", icon: Settings },
   ];
 
@@ -29,7 +38,10 @@ export default async function AdminLayout({ children }) {
             <h1 className="font-display text-2xl font-bold">TripCraft AI Control Center</h1>
           </div>
         </div>
-        <nav className="no-scrollbar -mx-1 mt-4 flex gap-2 overflow-x-auto border-t border-border px-1 pt-3 sm:flex-wrap">
+        <nav
+          aria-label="Admin sections"
+          className="no-scrollbar -mx-1 mt-4 flex gap-2 overflow-x-auto border-t border-border px-1 pt-3 sm:flex-wrap"
+        >
           {links.map((l) => {
             const Icon = l.icon;
             return (

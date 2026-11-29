@@ -1,33 +1,28 @@
-import { prisma } from "@/lib/db";
-import { requireTripAccess } from "@/lib/authorization";
-import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
-import { recordAuditLog } from "@/lib/audit";
-import { publishTripEvent } from "@/lib/realtime";
+import { requireAuth } from "@/lib/authorization";
+import { financeService } from "@/server/services/finance.service";
+import { verifyOriginCsrf } from "@/server/security/csrf";
+import { apiSuccess, handleApiError, readJson } from "@/lib/api-response";
 
-export async function DELETE(_request, { params }) {
+export async function PATCH(request, { params }) {
   try {
+    verifyOriginCsrf(request);
+    const user = await requireAuth();
     const { tripId, expenseId } = await params;
-    const { user } = await requireTripAccess(tripId, "EDITOR");
+    const body = await readJson(request);
+    const expense = await financeService.updateExpense(tripId, expenseId, user.id, body);
+    return apiSuccess({ expense });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
 
-    const existing = await prisma.expense.findFirst({
-      where: { id: expenseId, tripId },
-    });
-    if (!existing) {
-      return apiError("Expense not found.", 404);
-    }
-
-    await prisma.expense.delete({ where: { id: expenseId } });
-    await recordAuditLog({
-      tripId,
-      userId: user.id,
-      action: "EXPENSE_DELETED",
-      entityType: "Expense",
-      entityId: expenseId,
-      details: { title: existing.title },
-    });
-    await publishTripEvent(tripId, "expenses.updated", { actorId: user.id });
-
-    return apiSuccess({ deleted: true });
+export async function DELETE(request, { params }) {
+  try {
+    verifyOriginCsrf(request);
+    const user = await requireAuth();
+    const { tripId, expenseId } = await params;
+    const result = await financeService.deleteExpense(tripId, expenseId, user.id);
+    return apiSuccess(result);
   } catch (error) {
     return handleApiError(error);
   }

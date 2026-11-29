@@ -6,6 +6,8 @@ import {
   LayoutGrid,
   CalendarDays,
   Map,
+  BedDouble,
+  Train,
   Wallet,
   Receipt,
   Users,
@@ -26,9 +28,11 @@ export function TripWorkspaceNav({ trip, role }) {
     { href: base, label: "Overview", icon: LayoutGrid },
     { href: `${base}/itinerary`, label: "Itinerary", icon: CalendarDays },
     { href: `${base}/map`, label: "Map & Routes", icon: Map },
+    { href: `${base}/stays`, label: "Stays", icon: BedDouble },
+    { href: `${base}/transport`, label: "Transport", icon: Train },
     { href: `${base}/budget`, label: "Budget", icon: Wallet },
     { href: `${base}/expenses`, label: "Expenses", icon: Receipt },
-    { href: `${base}/members`, label: "Members", icon: Users },
+    { href: `${base}/collaborators`, alias: `${base}/members`, label: "Collaborators", icon: Users },
     { href: `${base}/documents`, label: "Documents", icon: FolderOpen },
     { href: `${base}/settings`, label: "Settings", icon: Settings },
   ];
@@ -69,7 +73,7 @@ export function TripWorkspaceNav({ trip, role }) {
       >
         {tabs.map((tab) => {
           const Icon = tab.icon;
-          const active = pathname === tab.href;
+          const active = pathname === tab.href || (tab.alias && pathname === tab.alias);
           return (
             <Link
               key={tab.href}

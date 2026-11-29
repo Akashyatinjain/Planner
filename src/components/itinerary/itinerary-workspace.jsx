@@ -21,12 +21,14 @@ import { CSS } from "@dnd-kit/utilities";
 import { toast } from "sonner";
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
-  Download,
+  Compass,
   ExternalLink,
   FileDown,
   GripVertical,
@@ -37,11 +39,13 @@ import {
   MapPin,
   Pencil,
   Plus,
+  Redo2,
   RefreshCw,
   Share2,
   ShieldCheck,
   Sparkles,
   Trash2,
+  Undo2,
   Unlock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -68,6 +72,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TripMap } from "@/components/maps/trip-map";
 import { WeatherWidget } from "@/components/weather/weather-widget";
 import { EmptyState } from "@/components/empty-state";
+import { AlternativesDialog } from "@/features/itinerary/components/alternatives-dialog";
+import { apiRequest } from "@/lib/api-client";
 import { detectItineraryConflicts } from "@/lib/ai/schemas";
 import { downloadItineraryPdf } from "@/lib/export-pdf";
 import { formatMoney } from "@/lib/money";
@@ -76,13 +82,18 @@ import { cn } from "@/lib/utils";
 
 function SortableActivityCard({
   activity,
+  index,
+  totalInDay,
   allDays,
   canEdit,
+  isSelected,
+  onSelect,
   onEdit,
   onDelete,
   onToggleComplete,
   onToggleLock,
   onMoveToDay,
+  onKeyboardReorder,
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: activity.id,
@@ -96,25 +107,48 @@ function SortableActivityCard({
 
   return (
     <div
+      id={`activity-card-${activity.id}`}
       ref={setNodeRef}
       style={style}
+      onClick={() => onSelect && onSelect(activity)}
       className={cn(
-        "group rounded-xl border border-border bg-background p-4 shadow-xs transition-shadow",
+        "group cursor-pointer rounded-xl border border-border bg-background p-4 shadow-xs transition-all",
         isDragging && "z-20 opacity-85 shadow-lg ring-2 ring-primary",
+        isSelected && "border-primary ring-2 ring-primary/30",
         activity.isCompleted && "opacity-75"
       )}
     >
       <div className="flex items-start gap-3">
         {canEdit && (
-          <button
-            type="button"
-            {...attributes}
-            {...listeners}
-            aria-label="Drag to reorder activity"
-            className="mt-1 cursor-grab text-muted-foreground hover:text-foreground active:cursor-grabbing"
-          >
-            <GripVertical className="h-4 w-4" />
-          </button>
+          <div className="mt-1 flex flex-col items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              {...attributes}
+              {...listeners}
+              aria-label="Drag to reorder activity"
+              className="cursor-grab text-muted-foreground hover:text-foreground active:cursor-grabbing"
+            >
+              <GripVertical className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              disabled={index === 0}
+              onClick={() => onKeyboardReorder && onKeyboardReorder(activity.dayId, index, index - 1)}
+              aria-label="Move activity up"
+              className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-25"
+            >
+              <ArrowUp className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              disabled={index === totalInDay - 1}
+              onClick={() => onKeyboardReorder && onKeyboardReorder(activity.dayId, index, index + 1)}
+              aria-label="Move activity down"
+              className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-25"
+            >
+              <ArrowDown className="h-3 w-3" />
+            </button>
+          </div>
         )}
 
         <div className="min-w-0 flex-1 space-y-2">
@@ -289,9 +323,19 @@ function SortableActivityCard({
   );
 }
 
-export function ItineraryWorkspace({ trip, initialDays, canEdit, currentUser }) {
+export function ItineraryWorkspace({
+  trip,
+  initialDays,
+  accommodations = [],
+  canEdit,
+  currentUser,
+}) {
   const router = useRouter();
   const [days, setDays] = useState(initialDays);
+  const [undoStack, setUndoStack] = useState([]);
+  const [redoStack, setRedoStack] = useState([]);
+  const [selectedActivityId, setSelectedActivityId] = useState(null);
+  const [alternativesDayId, setAlternativesDayId] = useState(null);
   const [expandedDays, setExpandedDays] = useState(() =>
     new Set(initialDays.map((d) => d.dayNumber))
   );
@@ -347,52 +391,72 @@ export function ItineraryWorkspace({ trip, initialDays, canEdit, currentUser }) 
     });
   }
 
+  async function pollGenerationJob(jobId) {
+    const deadline = Date.now() + 90_000;
+    while (Date.now() < deadline) {
+      const { data } = await apiRequest(`/api/v1/generation-jobs/${jobId}`);
+      if (data.job?.status === "COMPLETED") return data.job;
+      if (data.job?.status === "FAILED") {
+        throw new Error(data.job.errorMessage || "Generation failed.");
+      }
+      if (data.job?.status === "CANCELLED") {
+        throw new Error("Generation job was cancelled.");
+      }
+      await new Promise((r) => setTimeout(r, 900));
+    }
+    throw new Error("Generation job timed out.");
+  }
+
+  async function refreshItineraryFromV1() {
+    const { data } = await apiRequest(`/api/v1/trips/${trip.id}/itinerary`);
+    setDays(
+      (data.days || []).map((d) => ({
+        ...d,
+        estimatedCost: Number(d.estimatedCost),
+        activities: (d.activities || []).map((a) => ({
+          ...a,
+          estimatedCost: Number(a.estimatedCost),
+        })),
+      }))
+    );
+    setExpandedDays(new Set((data.days || []).map((d) => d.dayNumber)));
+  }
+
   async function handleGenerateFull() {
     setGenerating(true);
     try {
-      const res = await fetch(`/api/trips/${trip.id}/generate`, {
+      const { data } = await apiRequest(`/api/v1/trips/${trip.id}/itinerary/generate`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
-      const json = await res.json();
-      if (!res.ok) {
-        toast.error(json.error || "Failed to generate itinerary.");
-        return;
+      if (data?.job?.id && data.job.status !== "COMPLETED") {
+        await pollGenerationJob(data.job.id);
       }
-      setDays(
-        json.data.days.map((d) => ({
-          ...d,
-          estimatedCost: Number(d.estimatedCost),
-          activities: d.activities.map((a) => ({
-            ...a,
-            estimatedCost: Number(a.estimatedCost),
-          })),
-        }))
-      );
-      setExpandedDays(new Set(json.data.days.map((d) => d.dayNumber)));
-      toast.success("Itinerary generated!");
+      await refreshItineraryFromV1();
+      toast.success("Verified itinerary generated!");
       router.refresh();
+    } catch (err) {
+      toast.error(err.message || "Failed to generate itinerary.");
     } finally {
       setGenerating(false);
     }
   }
 
-  async function handleRegenerateDay(dayNumber) {
+  async function handleRegenerateDay(dayId, dayNumber) {
     setRegeneratingDay(dayNumber);
     try {
-      const res = await fetch(`/api/trips/${trip.id}/generate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dayNumber }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        toast.error(json.error || `Could not regenerate Day ${dayNumber}.`);
-        return;
+      const { data } = await apiRequest(
+        `/api/v1/trips/${trip.id}/days/${dayId}/regenerate`,
+        { method: "POST", body: JSON.stringify({}) }
+      );
+      if (data?.job?.id && data.job.status !== "COMPLETED") {
+        await pollGenerationJob(data.job.id);
       }
+      await refreshItineraryFromV1();
       toast.success(`Day ${dayNumber} regenerated!`);
       router.refresh();
+    } catch (err) {
+      toast.error(err.message || `Could not regenerate Day ${dayNumber}.`);
     } finally {
       setRegeneratingDay(null);
     }
@@ -580,27 +644,83 @@ export function ItineraryWorkspace({ trip, initialDays, canEdit, currentUser }) 
       })
     );
 
-    const res = await fetch(`/api/trips/${trip.id}/activities/reorder`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        updates: [
-          {
-            id: activity.id,
-            dayId: newDayId,
-            sortOrder: targetDay.activities.length,
-          },
-        ],
-      }),
-    });
-
-    if (!res.ok) {
-      setDays(prevDays);
-      toast.error("Could not move activity.");
-    } else {
+    try {
+      await apiRequest(`/api/v1/trips/${trip.id}/activities/reorder`, {
+        method: "POST",
+        body: JSON.stringify({
+          dayId: activity.dayId,
+          targetDayId: newDayId,
+          activityId: activity.id,
+          orderedActivityIds: [...targetDay.activities.map((a) => a.id), activity.id],
+        }),
+      });
       toast.success(`Moved to Day ${targetDay.dayNumber}`);
       router.refresh();
+    } catch {
+      setDays(prevDays);
+      toast.error("Could not move activity.");
     }
+  }
+
+  function recordSnapshot(nextDays) {
+    setUndoStack((prev) => [...prev.slice(-9), days]);
+    setRedoStack([]);
+    setDays(nextDays);
+  }
+
+  async function syncDayOrderToServer(dayId, orderedActivities) {
+    await apiRequest(`/api/v1/trips/${trip.id}/activities/reorder`, {
+      method: "POST",
+      body: JSON.stringify({
+        dayId,
+        orderedActivityIds: orderedActivities.map((a) => a.id),
+      }),
+    });
+  }
+
+  async function handleKeyboardReorder(dayId, fromIdx, toIdx) {
+    const day = days.find((d) => d.id === dayId);
+    if (!day || toIdx < 0 || toIdx >= day.activities.length) return;
+    const reordered = arrayMove(day.activities, fromIdx, toIdx).map((a, idx) => ({
+      ...a,
+      sortOrder: idx,
+    }));
+    const prevDays = days;
+    recordSnapshot(days.map((d) => (d.id === dayId ? { ...d, activities: reordered } : d)));
+    try {
+      await syncDayOrderToServer(dayId, reordered);
+    } catch {
+      setDays(prevDays);
+      toast.error("Failed to persist activity order.");
+    }
+  }
+
+  async function handleUndo() {
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setRedoStack((r) => [...r, days]);
+    setDays(previous);
+    for (const day of previous) {
+      if (day.activities.length > 0) {
+        await syncDayOrderToServer(day.id, day.activities).catch(() => {});
+      }
+    }
+    toast.info("Reverted last reorder change");
+  }
+
+  async function handleRedo() {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setUndoStack((s) => [...s, days]);
+    setDays(next);
+    for (const day of next) {
+      if (day.activities.length > 0) {
+        await syncDayOrderToServer(day.id, day.activities).catch(() => {});
+      }
+    }
+    toast.info("Reapplied reorder change");
   }
 
   async function handleDragEnd(dayId, event) {
@@ -620,23 +740,11 @@ export function ItineraryWorkspace({ trip, initialDays, canEdit, currentUser }) 
     }));
 
     const prevDays = days;
-    setDays((curr) =>
-      curr.map((d) => (d.id === dayId ? { ...d, activities: reordered } : d))
-    );
+    recordSnapshot(days.map((d) => (d.id === dayId ? { ...d, activities: reordered } : d)));
 
-    const res = await fetch(`/api/trips/${trip.id}/activities/reorder`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        updates: reordered.map((a, idx) => ({
-          id: a.id,
-          dayId,
-          sortOrder: idx,
-        })),
-      }),
-    });
-
-    if (!res.ok) {
+    try {
+      await syncDayOrderToServer(dayId, reordered);
+    } catch {
       setDays(prevDays);
       toast.error("Failed to persist new order.");
     }
@@ -780,8 +888,18 @@ export function ItineraryWorkspace({ trip, initialDays, canEdit, currentUser }) 
                       <Button
                         type="button"
                         size="sm"
+                        variant="outline"
+                        onClick={() => setAlternativesDayId(day.id)}
+                        className="h-8 gap-1 text-xs"
+                      >
+                        <Compass className="h-3.5 w-3.5" />
+                        Alternatives
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
                         variant="ghost"
-                        onClick={() => handleRegenerateDay(day.dayNumber)}
+                        onClick={() => handleRegenerateDay(day.id, day.dayNumber)}
                         disabled={regeneratingDay === day.dayNumber}
                         className="h-8 gap-1 text-xs"
                       >
@@ -808,17 +926,25 @@ export function ItineraryWorkspace({ trip, initialDays, canEdit, currentUser }) 
                       items={day.activities.map((a) => a.id)}
                       strategy={verticalListSortingStrategy}
                     >
-                      {day.activities.map((act) => (
+                      {day.activities.map((act, idx) => (
                         <SortableActivityCard
                           key={act.id}
                           activity={act}
+                          index={idx}
+                          totalInDay={day.activities.length}
                           allDays={days}
                           canEdit={canEdit}
+                          isSelected={selectedActivityId === act.id}
+                          onSelect={(a) => {
+                            setSelectedActivityId(a.id);
+                            setSelectedMapDay(day.dayNumber);
+                          }}
                           onEdit={openEditModal}
                           onDelete={handleDeleteActivity}
                           onToggleComplete={handleToggleComplete}
                           onToggleLock={handleToggleLock}
                           onMoveToDay={handleMoveToDay}
+                          onKeyboardReorder={handleKeyboardReorder}
                         />
                       ))}
                     </SortableContext>
@@ -855,10 +981,70 @@ export function ItineraryWorkspace({ trip, initialDays, canEdit, currentUser }) 
         destinationLng={trip.destinationLng}
         destinationName={trip.destinationName}
         days={days}
+        accommodations={accommodations}
         selectedDayNumber={selectedMapDay}
+        selectedActivityId={selectedActivityId}
+        onSelectActivity={(act) => {
+          setSelectedActivityId(act.id);
+          const el = document.getElementById(`activity-card-${act.id}`);
+          el?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }}
         heightClass="h-[340px] sm:h-[420px] lg:h-[460px]"
       />
       <WeatherWidget tripId={trip.id} />
+    </div>
+  );
+
+  const dayRailPanel = (
+    <div className="space-y-3 lg:sticky lg:top-24">
+      <div className="rounded-2xl border border-border/80 bg-card p-3.5 shadow-soft">
+        <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          Day Selector
+        </div>
+        <div className="mt-2.5 flex flex-col gap-1">
+          <button
+            type="button"
+            onClick={() => setSelectedMapDay(null)}
+            className={cn(
+              "rounded-xl px-3 py-2 text-left text-xs font-medium transition-colors",
+              selectedMapDay === null
+                ? "bg-primary text-white"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground"
+            )}
+          >
+            All Days ({days.length})
+          </button>
+          {days.map((d) => (
+            <button
+              key={d.id}
+              type="button"
+              onClick={() => {
+                setSelectedMapDay(d.dayNumber);
+                setExpandedDays((prev) => new Set([...prev, d.dayNumber]));
+              }}
+              className={cn(
+                "flex items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition-colors",
+                selectedMapDay === d.dayNumber
+                  ? "bg-primary/10 font-semibold text-primary"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              )}
+            >
+              <span>Day {d.dayNumber}</span>
+              <span className="tabular-nums">{d.activities.length}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-border/80 bg-card p-3.5 text-xs shadow-soft">
+        <div className="text-muted-foreground">Estimated Activities</div>
+        <div className="mt-1 font-display text-lg font-bold text-primary tabular-nums">
+          {formatMoney(trip.estimatedTotalCost, trip.currency)}
+        </div>
+        <div className="text-muted-foreground tabular-nums">
+          Budget: {formatMoney(trip.totalBudget, trip.currency)}
+        </div>
+      </div>
     </div>
   );
 
@@ -882,6 +1068,33 @@ export function ItineraryWorkspace({ trip, initialDays, canEdit, currentUser }) 
               )}
               Regenerate All
             </Button>
+          )}
+          {canEdit && (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleUndo}
+                disabled={undoStack.length === 0}
+                aria-label="Undo reorder"
+                className="gap-1"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                Undo
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleRedo}
+                disabled={redoStack.length === 0}
+                aria-label="Redo reorder"
+                className="gap-1"
+              >
+                <Redo2 className="h-3.5 w-3.5" />
+              </Button>
+            </>
           )}
           <Button
             type="button"
@@ -930,10 +1143,11 @@ export function ItineraryWorkspace({ trip, initialDays, canEdit, currentUser }) 
         </div>
       </div>
 
-      {/* Desktop Split Screen */}
-      <div className="hidden gap-6 lg:grid lg:grid-cols-12">
-        <div className="lg:col-span-7">{timelinePanel}</div>
-        <div className="lg:col-span-5">{mapPanel}</div>
+      {/* Desktop 3-Pane Split Screen */}
+      <div className="hidden gap-5 lg:grid lg:grid-cols-12">
+        <div className="lg:col-span-2">{dayRailPanel}</div>
+        <div className="lg:col-span-6">{timelinePanel}</div>
+        <div className="lg:col-span-4">{mapPanel}</div>
       </div>
 
       {/* Mobile Tabs */}
@@ -1078,6 +1292,24 @@ export function ItineraryWorkspace({ trip, initialDays, canEdit, currentUser }) 
           </div>
         </DialogContent>
       </Dialog>
+      <AlternativesDialog
+        open={Boolean(alternativesDayId)}
+        onOpenChange={(open) => {
+          if (!open) setAlternativesDayId(null);
+        }}
+        tripId={trip.id}
+        latitude={trip.destinationLat}
+        longitude={trip.destinationLng}
+        dayId={alternativesDayId}
+        onActivityAdded={(act) => {
+          setDays((prev) =>
+            prev.map((d) =>
+              d.id === act.dayId ? { ...d, activities: [...d.activities, act] } : d
+            )
+          );
+          router.refresh();
+        }}
+      />
     </div>
   );
 }

@@ -1,0 +1,274 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "TripCraft AI API",
+    "version": "1.0.0",
+    "description": "Production API specification for TripCraft AI — Dream. Plan. Explore."
+  },
+  "servers": [
+    {
+      "url": "/api/v1",
+      "description": "Versioned REST API v1"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "SessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "authjs.session-token"
+      }
+    },
+    "schemas": {
+      "ApiResponseEnvelope": {
+        "type": "object",
+        "properties": {
+          "success": { "type": "boolean" },
+          "data": { "type": ["object", "array", "null"] },
+          "error": {
+            "type": ["object", "null"],
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "requestId": { "type": "string" },
+              "timestamp": { "type": "string", "format": "date-time" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Platform health check",
+        "responses": { "200": { "description": "Healthy" }, "503": { "description": "Degraded" } }
+      }
+    },
+    "/auth/register": {
+      "post": {
+        "summary": "Register user account",
+        "responses": { "201": { "description": "Account queued or created" } }
+      }
+    },
+    "/auth/verify-email": {
+      "post": {
+        "summary": "Verify email token",
+        "responses": { "200": { "description": "Email verified" } }
+      }
+    },
+    "/auth/forgot-password": {
+      "post": {
+        "summary": "Request password reset link",
+        "responses": { "200": { "description": "Uniform acknowledgment" } }
+      }
+    },
+    "/auth/reset-password": {
+      "post": {
+        "summary": "Complete password reset and rotate sessionVersion",
+        "responses": { "200": { "description": "Password updated" } }
+      }
+    },
+    "/users/me": {
+      "get": { "summary": "Get current user and preferences", "responses": { "200": { "description": "User profile" } } },
+      "patch": { "summary": "Update user profile and travel preferences", "responses": { "200": { "description": "Updated" } } },
+      "delete": { "summary": "Anonymize and soft-delete current user account", "responses": { "200": { "description": "Deleted" } } }
+    },
+    "/users/me/change-password": {
+      "post": { "summary": "Change password", "responses": { "200": { "description": "Changed" } } }
+    },
+    "/users/me/export": {
+      "get": { "summary": "Export user data JSON", "responses": { "200": { "description": "Export payload" } } }
+    },
+    "/users/me/saved": {
+      "get": { "summary": "List saved places", "responses": { "200": { "description": "Saved items" } } },
+      "post": { "summary": "Save a destination or place", "responses": { "201": { "description": "Saved" } } },
+      "delete": { "summary": "Remove a saved place", "responses": { "200": { "description": "Removed" } } }
+    },
+    "/trips": {
+      "get": { "summary": "List accessible trips", "responses": { "200": { "description": "Paginated trips" } } },
+      "post": { "summary": "Create a trip or draft", "responses": { "201": { "description": "Trip created" } } }
+    },
+    "/trips/{tripId}": {
+      "get": { "summary": "Get trip details", "responses": { "200": { "description": "Trip DTO" } } },
+      "patch": { "summary": "Update trip details", "responses": { "200": { "description": "Updated trip" } } },
+      "delete": { "summary": "Delete owned trip", "responses": { "200": { "description": "Deleted" } } }
+    },
+    "/trips/{tripId}/duplicate": {
+      "post": { "summary": "Clone trip", "responses": { "201": { "description": "Cloned trip" } } }
+    },
+    "/trips/{tripId}/archive": {
+      "post": { "summary": "Archive or unarchive trip", "responses": { "200": { "description": "Updated status" } } }
+    },
+    "/trips/{tripId}/itinerary": {
+      "get": { "summary": "Fetch itinerary workspace payload", "responses": { "200": { "description": "Itinerary payload" } } }
+    },
+    "/trips/{tripId}/itinerary/generate": {
+      "post": { "summary": "Queue 9-phase itinerary generation", "responses": { "202": { "description": "Job queued" } } }
+    },
+    "/trips/{tripId}/itinerary/validate": {
+      "post": { "summary": "Validate itinerary constraints", "responses": { "200": { "description": "Validation report" } } }
+    },
+    "/trips/{tripId}/itinerary/optimize": {
+      "post": { "summary": "Optimize route ordering for trip or day", "responses": { "200": { "description": "Optimized route" } } }
+    },
+    "/trips/{tripId}/itinerary/versions": {
+      "get": { "summary": "List itinerary snapshots", "responses": { "200": { "description": "Snapshot list" } } }
+    },
+    "/trips/{tripId}/itinerary/restore": {
+      "post": { "summary": "Restore itinerary snapshot", "responses": { "200": { "description": "Restored" } } }
+    },
+    "/trips/{tripId}/days/{dayId}/regenerate": {
+      "post": { "summary": "Regenerate single day preserving locked stops", "responses": { "202": { "description": "Job queued" } } }
+    },
+    "/trips/{tripId}/activities": {
+      "get": { "summary": "List trip activities", "responses": { "200": { "description": "Activities list" } } },
+      "post": { "summary": "Add activity to day", "responses": { "201": { "description": "Created activity" } } }
+    },
+    "/trips/{tripId}/activities/{activityId}": {
+      "patch": { "summary": "Update or lock/unlock activity", "responses": { "200": { "description": "Updated" } } },
+      "delete": { "summary": "Remove unlocked activity", "responses": { "200": { "description": "Deleted" } } }
+    },
+    "/trips/{tripId}/activities/reorder": {
+      "post": { "summary": "Reorder day activities", "responses": { "200": { "description": "Reordered" } } }
+    },
+    "/generation-jobs/{jobId}": {
+      "get": { "summary": "Poll itinerary generation job status", "responses": { "200": { "description": "Job status" } } }
+    },
+    "/generation-jobs/{jobId}/cancel": {
+      "post": { "summary": "Cancel running or queued job", "responses": { "200": { "description": "Cancelled" } } }
+    },
+    "/generation-jobs/{jobId}/retry": {
+      "post": { "summary": "Retry failed generation job", "responses": { "202": { "description": "Requeued" } } }
+    },
+    "/trips/{tripId}/stays": {
+      "get": { "summary": "List trip accommodations", "responses": { "200": { "description": "Stays" } } },
+      "post": { "summary": "Add stay record", "responses": { "201": { "description": "Stay added" } } },
+      "delete": { "summary": "Remove stay record", "responses": { "200": { "description": "Removed" } } }
+    },
+    "/trips/{tripId}/transport": {
+      "get": { "summary": "List trip transport segments", "responses": { "200": { "description": "Segments" } } },
+      "post": { "summary": "Add transport segment", "responses": { "201": { "description": "Segment added" } } },
+      "delete": { "summary": "Remove transport segment", "responses": { "200": { "description": "Removed" } } }
+    },
+    "/destinations/search": {
+      "get": { "summary": "Autocomplete cities/destinations", "responses": { "200": { "description": "Destination matches" } } }
+    },
+    "/places/search": {
+      "get": { "summary": "Search verified nearby POIs", "responses": { "200": { "description": "Place candidates" } } }
+    },
+    "/places/{placeId}": {
+      "get": { "summary": "Get place reference details", "responses": { "200": { "description": "Place detail" } } }
+    },
+    "/routes/calculate": {
+      "post": { "summary": "Calculate route distance, duration and geometry", "responses": { "200": { "description": "Route result" } } }
+    },
+    "/routes/matrix": {
+      "post": { "summary": "Compute NxN travel matrix", "responses": { "200": { "description": "Matrix result" } } }
+    },
+    "/weather": {
+      "get": { "summary": "Get destination weather forecast", "responses": { "200": { "description": "Forecast payload" } } }
+    },
+    "/hotels/search": {
+      "get": { "summary": "Search regional accommodations or price estimates", "responses": { "200": { "description": "Stay options" } } }
+    },
+    "/transport/search": {
+      "get": { "summary": "Estimate transit corridors and regional advisories", "responses": { "200": { "description": "Transit options" } } }
+    },
+    "/trips/{tripId}/budget": {
+      "get": { "summary": "Get minor-unit trip budget and ledger summary", "responses": { "200": { "description": "Budget metrics" } } },
+      "patch": { "summary": "Update budget total or category allocations", "responses": { "200": { "description": "Updated budget" } } }
+    },
+    "/trips/{tripId}/expenses": {
+      "get": { "summary": "List trip expenses and splits", "responses": { "200": { "description": "Expenses" } } },
+      "post": { "summary": "Record shared expense with penny-exact minor splits", "responses": { "201": { "description": "Created expense" } } }
+    },
+    "/trips/{tripId}/expenses/{expenseId}": {
+      "patch": { "summary": "Update expense", "responses": { "200": { "description": "Updated" } } },
+      "delete": { "summary": "Delete expense", "responses": { "200": { "description": "Deleted" } } }
+    },
+    "/trips/{tripId}/settlements": {
+      "get": { "summary": "List settlements and minimum transfers", "responses": { "200": { "description": "Settlements" } } },
+      "post": { "summary": "Record a settlement payment", "responses": { "201": { "description": "Created" } } }
+    },
+    "/trips/{tripId}/settlements/{settlementId}": {
+      "patch": { "summary": "Confirm settlement", "responses": { "200": { "description": "Confirmed" } } },
+      "delete": { "summary": "Revert unconfirmed settlement", "responses": { "200": { "description": "Reverted" } } }
+    },
+    "/trips/{tripId}/members": {
+      "get": { "summary": "List trip members and invitations", "responses": { "200": { "description": "Roster" } } }
+    },
+    "/trips/{tripId}/members/{memberId}": {
+      "patch": { "summary": "Update member role or transfer ownership", "responses": { "200": { "description": "Updated" } } },
+      "delete": { "summary": "Remove collaborator", "responses": { "200": { "description": "Removed" } } }
+    },
+    "/trips/{tripId}/invitations": {
+      "post": { "summary": "Create hashed collaborator invite", "responses": { "201": { "description": "Invitation created" } } },
+      "delete": { "summary": "Revoke invitation", "responses": { "200": { "description": "Revoked" } } }
+    },
+    "/trips/{tripId}/invitations/{invitationId}": {
+      "delete": { "summary": "Revoke invitation by ID", "responses": { "200": { "description": "Revoked" } } }
+    },
+    "/invitations/{token}/accept": {
+      "post": { "summary": "Accept or decline trip invitation", "responses": { "200": { "description": "Processed" } } }
+    },
+    "/trips/{tripId}/comments": {
+      "get": { "summary": "List threaded comments", "responses": { "200": { "description": "Comments" } } },
+      "post": { "summary": "Post comment or reply", "responses": { "201": { "description": "Created" } } },
+      "delete": { "summary": "Delete comment", "responses": { "200": { "description": "Deleted" } } }
+    },
+    "/trips/{tripId}/votes": {
+      "post": { "summary": "Upvote or downvote target item", "responses": { "200": { "description": "Recorded" } } }
+    },
+    "/trips/{tripId}/notes": {
+      "get": { "summary": "List shared notes", "responses": { "200": { "description": "Notes" } } },
+      "post": { "summary": "Create shared note", "responses": { "201": { "description": "Created" } } },
+      "patch": { "summary": "Optimistically update note", "responses": { "200": { "description": "Updated" } } },
+      "delete": { "summary": "Delete note", "responses": { "200": { "description": "Deleted" } } }
+    },
+    "/trips/{tripId}/packing": {
+      "get": { "summary": "List packing checklist items", "responses": { "200": { "description": "Items" } } },
+      "post": { "summary": "Add packing item", "responses": { "201": { "description": "Created" } } },
+      "patch": { "summary": "Toggle packed state", "responses": { "200": { "description": "Updated" } } },
+      "delete": { "summary": "Delete packing item", "responses": { "200": { "description": "Deleted" } } }
+    },
+    "/assistant/chat": {
+      "post": { "summary": "Run tool-grounded assistant turn", "responses": { "201": { "description": "Assistant turn & proposal" } } }
+    },
+    "/assistant/conversations": {
+      "get": { "summary": "List assistant conversation threads", "responses": { "200": { "description": "Conversations" } } }
+    },
+    "/assistant/conversations/{id}": {
+      "get": { "summary": "Get conversation history", "responses": { "200": { "description": "Conversation messages" } } },
+      "delete": { "summary": "Delete conversation", "responses": { "200": { "description": "Deleted" } } }
+    },
+    "/assistant/proposals/{id}/apply": {
+      "post": { "summary": "Apply or dismiss assistant proposal with version check", "responses": { "200": { "description": "Processed" } } }
+    },
+    "/notifications": {
+      "get": { "summary": "List user notifications", "responses": { "200": { "description": "Notifications" } } }
+    },
+    "/notifications/{id}": {
+      "patch": { "summary": "Mark notification as read", "responses": { "200": { "description": "Read" } } }
+    },
+    "/notifications/read-all": {
+      "post": { "summary": "Mark all notifications read", "responses": { "200": { "description": "Marked count" } } }
+    },
+    "/trips/{tripId}/share": {
+      "get": { "summary": "List active ShareLinks", "responses": { "200": { "description": "ShareLinks" } } },
+      "post": { "summary": "Create or rotate hashed ShareLink", "responses": { "200": { "description": "Share URL" } } },
+      "delete": { "summary": "Revoke ShareLink", "responses": { "200": { "description": "Revoked" } } }
+    },
+    "/trips/{tripId}/export": {
+      "get": { "summary": "Export trip as json, csv or ics", "responses": { "200": { "description": "Downloadable export" } } }
+    },
+    "/admin/analytics": {
+      "get": { "summary": "Platform analytics and anonymized trip/job metrics", "responses": { "200": { "description": "Analytics payload" } } }
+    }
+  }
+}

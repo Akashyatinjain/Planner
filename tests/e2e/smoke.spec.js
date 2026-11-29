@@ -10,8 +10,8 @@ test.describe("TripCraft AI smoke flows", () => {
   test("explore page filters curated destinations", async ({ page }) => {
     await page.goto("/explore");
     await expect(page.getByRole("heading", { name: /Explore Destinations/i })).toBeVisible();
-    await page.getByPlaceholder(/Search destinations/i).fill("Manali");
-    await expect(page.getByText("Manali")).toBeVisible();
+    await page.getByPlaceholder(/Search places/i).fill("Manali");
+    await expect(page.getByRole("heading", { name: /Manali/i }).first()).toBeVisible();
   });
 
   test("unauthenticated access to protected dashboard redirects to login", async ({ page }) => {

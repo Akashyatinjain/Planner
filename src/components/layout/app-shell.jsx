@@ -67,7 +67,7 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
     { href: "/trips/new", label: "Create Trip", icon: PlusCircle },
     { href: "/explore", label: "Explore Destinations", icon: Compass },
     { href: "/assistant", label: "AI Travel Assistant", icon: Bot },
-    { href: "/wishlist", label: "Wishlist", icon: Heart },
+    { href: "/saved", label: "Saved Places", icon: Heart },
     {
       href: "/notifications",
       label: "Notifications",
@@ -391,7 +391,9 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
           )}
         </header>
 
-        <main className="flex-1 px-3.5 py-5 pb-24 sm:px-6 sm:py-6 lg:p-8 lg:pb-8">{children}</main>
+        <main id="main-content" tabIndex={-1} className="flex-1 px-3.5 py-5 pb-24 sm:px-6 sm:py-6 lg:p-8 lg:pb-8 focus:outline-none">
+          {children}
+        </main>
       </div>
 
       {/* Mobile Bottom Navigation */}

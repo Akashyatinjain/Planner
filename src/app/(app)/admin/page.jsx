@@ -1,29 +1,25 @@
+import { adminRepository } from "@/server/repositories/admin.repository";
 import { prisma } from "@/lib/db";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Users, Briefcase, Map, Cpu } from "lucide-react";
+import { formatMoney } from "@/lib/money";
 
 export const metadata = {
   title: "Admin Dashboard",
 };
 
 export default async function AdminDashboardPage() {
-  const [userCount, tripCount, destCount, apiCalls, recentTrips] = await Promise.all([
-    prisma.user.count(),
-    prisma.trip.count(),
+  const [overview, destCount, telemetry] = await Promise.all([
+    adminRepository.getAnalyticsOverview({ days: 30 }),
     prisma.destination.count(),
-    prisma.apiUsageLog.count(),
-    prisma.trip.findMany({
-      orderBy: { createdAt: "desc" },
-      take: 6,
-      include: { owner: { select: { name: true, email: true } } },
-    }),
+    adminRepository.listAnonymizedTrips({ page: 1, limit: 6 }),
   ]);
 
   const cards = [
-    { label: "Total Users", value: userCount, icon: Users },
-    { label: "Total Trips", value: tripCount, icon: Briefcase },
+    { label: "Total Active Users", value: overview.users.total, icon: Users },
+    { label: "Total Trips Planned", value: overview.trips.total, icon: Briefcase },
     { label: "Catalog Destinations", value: destCount, icon: Map },
-    { label: "AI API Calls Logged", value: apiCalls, icon: Cpu },
+    { label: "Provider Calls (30d)", value: overview.apiUsage.totalCalls, icon: Cpu },
   ];
 
   return (
@@ -47,25 +43,32 @@ export default async function AdminDashboardPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Recent Platform Trips</CardTitle>
+          <CardTitle className="text-base">Recent Anonymized Trip Telemetry</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2.5">
-          {recentTrips.map((t) => (
-            <div
-              key={t.id}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3 text-sm"
-            >
-              <div>
-                <div className="font-semibold">{t.title}</div>
+          {telemetry.items.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No trips recorded yet.</p>
+          ) : (
+            telemetry.items.map((t) => (
+              <div
+                key={t.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3 text-sm"
+              >
+                <div>
+                  <div className="font-semibold">
+                    {t.country} • {t.durationDays}d ({t.travelStyle} / {t.pace})
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    Ref #{t.id.slice(0, 8)} • Budget {formatMoney(t.totalBudget, t.currency)} •{" "}
+                    {t.counts.activities} activities • {t.counts.members} members
+                  </div>
+                </div>
                 <div className="text-xs text-muted-foreground">
-                  {t.destinationName} • Owner: {t.owner?.name || t.owner?.email}
+                  {t.status} • {new Date(t.createdAt).toLocaleDateString()}
                 </div>
               </div>
-              <div className="text-xs text-muted-foreground">
-                {t.status} • {new Date(t.createdAt).toLocaleDateString()}
-              </div>
-            </div>
-          ))}
+            ))
+          )}
         </CardContent>
       </Card>
     </div>

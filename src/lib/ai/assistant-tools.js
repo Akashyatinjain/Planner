@@ -1,20 +1,22 @@
 import { z } from "zod";
 import { prisma } from "../db";
 import { requireTripAccess } from "../authorization";
-import { fetchPlacesNear } from "../geoapify";
-import { getWeatherForLocation } from "../weather";
 import { optimizeDayActivities } from "../routing";
 import { roundMoney } from "../money";
+import { placesIntegrationService } from "@/server/integrations/places/places.service";
+import { weatherIntegrationService } from "@/server/integrations/weather/weather.service";
+import { routesIntegrationService } from "@/server/integrations/maps/routes.service";
+import { validateGeneratedItinerary } from "@/server/planner/itinerary-validator";
+import { NotFoundError } from "../errors";
 
 /**
  * Controlled server-side tool registry for the AI Travel Assistant.
- * Every tool validates inputs with Zod and enforces trip authorization before accessing data.
+ * Every tool validates inputs with Zod, enforces trip authorization, and never fabricates data.
  */
 export const ASSISTANT_TOOLS = {
-  async getTripDetails({ tripId }) {
-    const schema = z.object({ tripId: z.string().min(1) });
-    const { tripId: id } = schema.parse({ tripId });
-    await requireTripAccess(id, "VIEWER");
+  async getTrip({ tripId }) {
+    const { tripId: id } = z.object({ tripId: z.string().min(1) }).parse({ tripId });
+    const { role } = await requireTripAccess(id, "VIEWER");
 
     const trip = await prisma.trip.findUnique({
       where: { id },
@@ -24,56 +26,148 @@ export const ASSISTANT_TOOLS = {
           include: { activities: { orderBy: { sortOrder: "asc" } } },
         },
         expenses: { select: { convertedAmount: true, category: true } },
+        accommodations: { select: { id: true, name: true, checkInDate: true, checkOutDate: true } },
       },
     });
-    if (!trip) throw new Error("Trip not found");
+    if (!trip) throw new NotFoundError("Trip not found");
 
     return {
       id: trip.id,
       title: trip.title,
+      role,
+      version: trip.version,
       destinationName: trip.destinationName,
+      destinationLat: trip.destinationLat,
+      destinationLng: trip.destinationLng,
+      timezone: trip.timezone || "Asia/Kolkata",
       currency: trip.currency,
       totalBudget: Number(trip.totalBudget),
       estimatedTotalCost: Number(trip.estimatedTotalCost),
       pace: trip.pace,
       interests: trip.interests,
+      accommodationsCount: trip.accommodations.length,
       days: trip.days.map((d) => ({
         id: d.id,
         dayNumber: d.dayNumber,
         date: d.date,
+        localDate: d.localDate,
         title: d.title,
+        routeDistanceKm: d.routeDistanceKm,
+        routeDurationMin: d.routeDurationMin,
         estimatedCost: Number(d.estimatedCost),
         activities: d.activities.map((a) => ({
           id: a.id,
           title: a.title,
           activityType: a.activityType,
           locationName: a.locationName,
+          latitude: a.latitude,
+          longitude: a.longitude,
           startTime: a.startTime,
           endTime: a.endTime,
+          durationMinutes: a.durationMinutes,
+          travelTimeFromPrevMin: a.travelTimeFromPrevMin,
           estimatedCost: Number(a.estimatedCost),
           isLocked: a.isLocked,
+          verificationStatus: a.verificationStatus,
+          placeReferenceId: a.placeReferenceId,
         })),
       })),
     };
   },
 
-  async searchPlaces({ tripId, interests = [], limit = 8 }) {
+  async getTripDetails({ tripId }) {
+    return this.getTrip({ tripId });
+  },
+
+  async searchPlaces({ tripId, interests = [], limit = 8, userId = null }) {
     const { trip } = await requireTripAccess(tripId, "VIEWER");
-    return fetchPlacesNear({
+    const res = await placesIntegrationService.searchNearbyPlaces({
       latitude: trip.destinationLat,
       longitude: trip.destinationLng,
       interests: interests.length > 0 ? interests : trip.interests,
       limit,
+      userId,
+      tripId,
     });
+    return {
+      places: res.places || [],
+      source: res.source,
+      verificationStatus: res.verificationStatus,
+    };
   },
 
-  async getWeather({ tripId }) {
+  async verifyPlace({ tripId, placeId = null, query = "" }) {
     const { trip } = await requireTripAccess(tripId, "VIEWER");
-    return getWeatherForLocation({
+    if (placeId) {
+      const ref = await placesIntegrationService.getPlaceDetails(placeId);
+      if (ref) {
+        return {
+          verified: ref.verificationStatus === "VERIFIED",
+          verificationStatus: ref.verificationStatus,
+          place: ref,
+        };
+      }
+    }
+    if (query && query.trim().length >= 2) {
+      const res = await placesIntegrationService.searchDestinations(query.trim(), { limit: 3 });
+      const first = res.results?.[0] || null;
+      return {
+        verified: res.verificationStatus === "VERIFIED" && Boolean(first),
+        verificationStatus: first ? res.verificationStatus : "UNVERIFIED",
+        place: first,
+      };
+    }
+    return {
+      verified: false,
+      verificationStatus: "UNVERIFIED",
+      destination: trip.destinationName,
+    };
+  },
+
+  async calculateRoute({ tripId, dayNumber, mode = "DRIVING", userId = null }) {
+    await requireTripAccess(tripId, "VIEWER");
+    const day = await prisma.itineraryDay.findFirst({
+      where: { tripId, dayNumber: Number(dayNumber) },
+      include: { activities: { orderBy: { sortOrder: "asc" } } },
+    });
+    if (!day) throw new NotFoundError(`Day ${dayNumber} not found`);
+
+    const coordPoints = day.activities.filter(
+      (a) => a.latitude != null && a.longitude != null
+    );
+    const matrix =
+      coordPoints.length >= 2
+        ? await routesIntegrationService.computeDistanceMatrix(coordPoints, mode, {
+            tripId,
+            userId,
+          })
+        : null;
+    const opt = await optimizeDayActivities(day.activities, { mode });
+
+    return {
+      type: "OPTIMIZE_ROUTE",
+      tripId,
+      dayId: day.id,
+      dayNumber: day.dayNumber,
+      distanceSavedKm: opt.distanceSavedKm,
+      timeSavedMin: opt.timeSavedMin,
+      originalDistanceKm: opt.originalDistanceKm,
+      optimizedDistanceKm: opt.optimizedDistanceKm,
+      verificationStatus: matrix?.verificationStatus || "ESTIMATED",
+      method: matrix?.method || "haversine-approximate",
+    };
+  },
+
+  async getWeather({ tripId, userId = null }) {
+    const { trip } = await requireTripAccess(tripId, "VIEWER");
+    return weatherIntegrationService.getWeather({
       latitude: trip.destinationLat,
       longitude: trip.destinationLng,
       startDate: trip.startDate,
       endDate: trip.endDate,
+      timezone: trip.timezone || "Asia/Kolkata",
+      tripId,
+      userId,
     });
   },
 
@@ -92,17 +186,71 @@ export const ASSISTANT_TOOLS = {
       estimatedActivitiesCost: estimated,
       actualExpenses: actual,
       remainingBudget: roundMoney(budget - actual),
+      overAllocated: budget > 0 && estimated > budget,
     };
   },
 
-  async suggestActivities({ tripId, category = "Adventure" }) {
-    const { trip } = await requireTripAccess(tripId, "VIEWER");
-    return fetchPlacesNear({
-      latitude: trip.destinationLat,
-      longitude: trip.destinationLng,
-      interests: [category],
-      limit: 6,
+  async validateItinerary({ tripId }) {
+    const tripContext = await this.getTrip({ tripId });
+    const budgetSummary = {
+      totalBudget: tripContext.totalBudget,
+      estimatedTotalCost: tripContext.estimatedTotalCost,
+    };
+
+    const result = validateGeneratedItinerary({
+      trip: {
+        ...tripContext,
+        mustVisit: [],
+        placesToAvoid: [],
+      },
+      days: tripContext.days,
+      candidates: [],
+      budgetSummary,
     });
+
+    return {
+      valid: result.valid,
+      violations: result.violations,
+      warnings: result.warnings,
+      metrics: result.metrics,
+    };
+  },
+
+  async suggestActivities({ tripId, category = "Adventure", userId = null }) {
+    return this.searchPlaces({ tripId, interests: [category], limit: 6, userId });
+  },
+
+  async proposeItineraryChanges({
+    tripId,
+    summary,
+    action,
+    addedPlaces = [],
+    removedPlaces = [],
+    beforeCost = null,
+    afterCost = null,
+    travelTimeDeltaMin = 0,
+    constraintWarnings = [],
+  }) {
+    const { trip } = await requireTripAccess(tripId, "EDITOR");
+    const budgetDelta =
+      beforeCost !== null && afterCost !== null
+        ? roundMoney(afterCost - beforeCost)
+        : null;
+
+    return {
+      ...action,
+      summary,
+      beforeCost,
+      afterCost,
+      expectedTripVersion: trip.version,
+      diff: {
+        addedPlaces,
+        removedPlaces,
+        budgetDelta,
+        travelTimeDeltaMin,
+        constraintWarnings,
+      },
+    };
   },
 
   async proposeActivityUpdate({ tripId, activityId, updates }) {
@@ -110,7 +258,7 @@ export const ASSISTANT_TOOLS = {
     const activity = await prisma.activity.findFirst({
       where: { id: activityId, tripId },
     });
-    if (!activity) throw new Error("Activity not found");
+    if (!activity) throw new NotFoundError("Activity not found");
 
     const beforeCost = Number(activity.estimatedCost);
     const afterCost =
@@ -135,7 +283,7 @@ export const ASSISTANT_TOOLS = {
     const activity = await prisma.activity.findFirst({
       where: { id: activityId, tripId },
     });
-    if (!activity) throw new Error("Activity not found");
+    if (!activity) throw new NotFoundError("Activity not found");
 
     return {
       type: "REMOVE_ACTIVITY",
@@ -162,23 +310,6 @@ export const ASSISTANT_TOOLS = {
   },
 
   async optimizeRoute({ tripId, dayNumber }) {
-    await requireTripAccess(tripId, "EDITOR");
-    const day = await prisma.itineraryDay.findFirst({
-      where: { tripId, dayNumber },
-      include: { activities: { orderBy: { sortOrder: "asc" } } },
-    });
-    if (!day) throw new Error(`Day ${dayNumber} not found`);
-
-    const opt = await optimizeDayActivities(day.activities, { mode: "DRIVING" });
-    return {
-      type: "OPTIMIZE_ROUTE",
-      tripId,
-      dayId: day.id,
-      dayNumber,
-      distanceSavedKm: opt.distanceSavedKm,
-      timeSavedMin: opt.timeSavedMin,
-      originalDistanceKm: opt.originalDistanceKm,
-      optimizedDistanceKm: opt.optimizedDistanceKm,
-    };
+    return this.calculateRoute({ tripId, dayNumber, mode: "DRIVING" });
   },
 };

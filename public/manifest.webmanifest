@@ -1,0 +1,10 @@
+{
+  "name": "TripCraft AI — Dream. Plan. Explore.",
+  "short_name": "TripCraft AI",
+  "description": "AI-powered travel planning, route optimization, budget splitting, and collaborative itineraries.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F8FAFC",
+  "theme_color": "#047857",
+  "icons": []
+}

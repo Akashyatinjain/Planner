@@ -1,6 +1,7 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { normalizeBigInt } from "@/server/repositories/base";
 import { ItineraryWorkspace } from "@/components/itinerary/itinerary-workspace";
 
 export const metadata = {
@@ -9,6 +10,7 @@ export const metadata = {
 
 export default async function TripItineraryPage({ params }) {
   const user = await getCurrentUser();
+  if (!user) redirect("/login");
   const { tripId } = await params;
 
   const trip = await prisma.trip.findUnique({
@@ -19,13 +21,18 @@ export default async function TripItineraryPage({ params }) {
         orderBy: { dayNumber: "asc" },
         include: { activities: { orderBy: { sortOrder: "asc" } } },
       },
+      accommodations: {
+        orderBy: { checkInDate: "asc" },
+      },
     },
   });
 
   if (!trip) notFound();
 
   const role =
-    trip.ownerId === user.id ? "OWNER" : trip.members[0]?.role || "VIEWER";
+    trip.ownerId === user.id ? "OWNER" : trip.members[0]?.role || null;
+  if (!role) redirect("/trips");
+
   const canEdit = role === "OWNER" || role === "EDITOR";
 
   const serializedDays = trip.days.map((d) => ({
@@ -34,7 +41,14 @@ export default async function TripItineraryPage({ params }) {
     activities: d.activities.map((a) => ({
       ...a,
       estimatedCost: Number(a.estimatedCost),
+      estimatedCostMinor: normalizeBigInt(a.estimatedCostMinor),
     })),
+  }));
+
+  const serializedStays = trip.accommodations.map((s) => ({
+    ...s,
+    nightlyRateMinor: normalizeBigInt(s.nightlyRateMinor),
+    totalCostMinor: normalizeBigInt(s.totalCostMinor),
   }));
 
   return (
@@ -53,6 +67,7 @@ export default async function TripItineraryPage({ params }) {
         estimatedTotalCost: Number(trip.estimatedTotalCost),
       }}
       initialDays={serializedDays}
+      accommodations={serializedStays}
       canEdit={canEdit}
       currentUser={{
         id: user.id,

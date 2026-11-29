@@ -1,0 +1,147 @@
+import { evaluateOpeningHoursForDate, parseTimeToMinutes } from "./time-scheduler";
+
+/**
+ * Phase I: Hard Constraint Validator verifying place grounding, dates, overlaps,
+ * travel feasibility, opening hours, max daily transit, locked pins, must-visits, and budget.
+ */
+export function validateGeneratedItinerary({
+  trip,
+  days = [],
+  candidates = [],
+  budgetSummary,
+}) {
+  const violations = [];
+  const warnings = [];
+  const candidateIds = new Set(candidates.map((c) => c.candidateId).filter(Boolean));
+  const candidateNames = new Set(candidates.map((c) => c.name.toLowerCase()));
+
+  let validatedPlacesCount = 0;
+  let totalScheduledAttractions = 0;
+
+  for (const day of days) {
+    const acts = [...(day.activities || [])].sort(
+      (a, b) => (a.startMinute ?? parseTimeToMinutes(a.startTime) ?? 0) - (b.startMinute ?? parseTimeToMinutes(b.startTime) ?? 0)
+    );
+
+    let dailyTransitMin = 0;
+
+    for (let i = 0; i < acts.length; i++) {
+      const act = acts[i];
+      const startMin = act.startMinute ?? parseTimeToMinutes(act.startTime);
+      const endMin = act.endMinute ?? parseTimeToMinutes(act.endTime);
+
+      if (act.candidateId || act.placeReferenceId) {
+        totalScheduledAttractions += 1;
+        if (
+          (act.candidateId && candidateIds.has(act.candidateId)) ||
+          candidateNames.has(String(act.title || "").toLowerCase())
+        ) {
+          validatedPlacesCount += 1;
+        } else {
+          violations.push({
+            code: "UNGROUNDED_PLACE",
+            severity: "HARD",
+            dayNumber: day.dayNumber,
+            activityTitle: act.title,
+            message: `Day ${day.dayNumber}: "${act.title}" is not present in verified candidates.`,
+          });
+        }
+      }
+
+      if (startMin != null && endMin != null && endMin <= startMin) {
+        violations.push({
+          code: "INVALID_DURATION",
+          severity: "HARD",
+          dayNumber: day.dayNumber,
+          activityTitle: act.title,
+          message: `Day ${day.dayNumber}: "${act.title}" ends before or when it starts.`,
+        });
+      }
+
+      dailyTransitMin += Math.max(0, Number(act.travelTimeFromPrevMin || 0));
+
+      if (i > 0) {
+        const prev = acts[i - 1];
+        const prevEnd = prev.endMinute ?? parseTimeToMinutes(prev.endTime);
+        const gapMin = Math.max(0, Number(act.travelTimeFromPrevMin || 0));
+        if (prevEnd != null && startMin != null && startMin < prevEnd) {
+          violations.push({
+            code: "TIME_OVERLAP",
+            severity: "HARD",
+            dayNumber: day.dayNumber,
+            activityTitle: act.title,
+            message: `Day ${day.dayNumber}: "${act.title}" (${act.startTime}) overlaps "${prev.title}" (ends ${prev.endTime}).`,
+          });
+        } else if (prevEnd != null && startMin != null && startMin - prevEnd < gapMin) {
+          violations.push({
+            code: "INSUFFICIENT_TRAVEL_TIME",
+            severity: "HARD",
+            dayNumber: day.dayNumber,
+            activityTitle: act.title,
+            message: `Day ${day.dayNumber}: Travel leg to "${act.title}" requires ${gapMin} min but gap is ${startMin - prevEnd} min.`,
+          });
+        }
+      }
+
+      const ohCheck = evaluateOpeningHoursForDate({
+        openingHoursText: act.openingHours,
+        localDate: day.localDate || String(day.date).slice(0, 10),
+      });
+      if (!ohCheck.isOpenDay) {
+        violations.push({
+          code: "CLOSED_DAY",
+          severity: "HARD",
+          dayNumber: day.dayNumber,
+          activityTitle: act.title,
+          message: `Day ${day.dayNumber}: "${act.title}" is scheduled on a closed day (${ohCheck.warning}).`,
+        });
+      } else if (ohCheck.status === "UNVERIFIED" && act.activityType !== "FOOD" && act.activityType !== "ACCOMMODATION") {
+        warnings.push(`Day ${day.dayNumber} (${act.title}): Verify opening hours directly before visiting.`);
+      }
+    }
+
+    if (
+      trip.maxDailyTravelMinutes &&
+      dailyTransitMin > trip.maxDailyTravelMinutes
+    ) {
+      violations.push({
+        code: "DAILY_TRAVEL_LIMIT_EXCEEDED",
+        severity: "HARD",
+        dayNumber: day.dayNumber,
+        message: `Day ${day.dayNumber} transit (${dailyTransitMin} min) exceeds your ${trip.maxDailyTravelMinutes} min limit.`,
+      });
+    }
+  }
+
+  // Must-visit coverage check
+  const allTitlesLower = days
+    .flatMap((d) => d.activities || [])
+    .map((a) => String(a.title || "").toLowerCase());
+  for (const mv of trip.mustVisit || []) {
+    const tok = String(mv).toLowerCase().trim();
+    if (tok && !allTitlesLower.some((t) => t.includes(tok))) {
+      warnings.push(`Must-visit location "${mv}" could not be matched cleanly in verified data.`);
+    }
+  }
+
+  // Budget check
+  if (budgetSummary && !budgetSummary.isWithinBudget) {
+    warnings.push(
+      `Estimated cost exceeds planned budget by ${Math.round(budgetSummary.shortfallMinor / 100)} ${budgetSummary.currency}.`
+    );
+  }
+
+  const validPlaceRate =
+    totalScheduledAttractions > 0 ? validatedPlacesCount / totalScheduledAttractions : 1;
+
+  return {
+    valid: violations.length === 0,
+    violations,
+    warnings: Array.from(new Set(warnings)),
+    metrics: {
+      validPlaceRate: Math.round(validPlaceRate * 1000) / 1000,
+      hardViolationCount: violations.length,
+      warningCount: warnings.length,
+    },
+  };
+}
