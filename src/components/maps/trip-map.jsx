@@ -10,15 +10,10 @@ import {
   NavigationControl,
   Popup,
 } from "maplibre-gl";
-import "maplibre-gl/dist/maplibre-gl.css";
 import { Maximize2 } from "lucide-react";
 import { DAY_ROUTE_COLORS } from "@/lib/constants";
 import { Button } from "@/components/ui/button";
-
-const configuredStyle = process.env.NEXT_PUBLIC_MAPLIBRE_STYLE;
-const DEFAULT_STYLE = configuredStyle && configuredStyle !== "https://demotiles.maplibre.org/style.json"
-  ? configuredStyle
-  : "https://tiles.openfreemap.org/styles/liberty";
+import { configureMapLibreWorker, mapStyle } from "./maplibre";
 
 function escapeHtml(raw) {
   return String(raw || "")
@@ -76,9 +71,10 @@ export function TripMap({
     const centerLat =
       allPoints[0]?.latitude ?? stayPoints[0]?.latitude ?? destinationLat ?? 32.2432;
 
+    configureMapLibreWorker();
     const map = new MapLibreMap({
       container: containerRef.current,
-      style: DEFAULT_STYLE,
+      style: mapStyle,
       center: [centerLng, centerLat],
       zoom: allPoints.length > 0 ? 11 : 9,
       attributionControl: true,
@@ -182,7 +178,7 @@ export function TripMap({
     }
     markersByIdRef.current = nextMarkerLookup;
 
-    map.on("load", () => {
+    map.on("style.load", () => {
       // Optional density clustering overlay when >= 10 points visible
       if (allPoints.length >= 10 && !map.getSource("trip-cluster-points")) {
         map.addSource("trip-cluster-points", {
@@ -253,11 +249,11 @@ export function TripMap({
           });
         }
       }
-
-      if (allPoints.length >= 2 || stayPoints.length >= 1) {
-        map.fitBounds(bounds, { padding: 48, maxZoom: 14, duration: 500 });
-      }
     });
+
+    if (allPoints.length >= 2 || stayPoints.length >= 1) {
+      map.fitBounds(bounds, { padding: 48, maxZoom: 14, duration: 500 });
+    }
 
     return () => {
       map.remove();

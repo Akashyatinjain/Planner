@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_MAP_STYLE, resolveMapStyle } from "./map-style.js";
 
 const emptyToUndefined = (val) => (typeof val === "string" && val.trim() === "" ? undefined : val);
 
@@ -29,9 +30,7 @@ const serverEnvSchema = z.object({
   NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
   GEOAPIFY_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
   OPENROUTESERVICE_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
-  NEXT_PUBLIC_MAPLIBRE_STYLE: z
-    .string()
-    .default("https://demotiles.maplibre.org/style.json"),
+  NEXT_PUBLIC_MAPLIBRE_STYLE: z.string().default(DEFAULT_MAP_STYLE).transform(resolveMapStyle),
 
   OPENWEATHER_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
   HOTEL_PROVIDER_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
@@ -141,8 +140,7 @@ export function getPublicEnv() {
   return {
     appUrl: process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
     appName: process.env.NEXT_PUBLIC_APP_NAME || "TripCraft AI",
-    maplibreStyle:
-      process.env.NEXT_PUBLIC_MAPLIBRE_STYLE || "https://demotiles.maplibre.org/style.json",
+    maplibreStyle: resolveMapStyle(process.env.NEXT_PUBLIC_MAPLIBRE_STYLE),
     googleMapsApiKey: process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "",
   };
 }

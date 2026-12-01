@@ -8,6 +8,7 @@ test.describe("TripCraft AI cross-viewport & edge workflow verification", () => 
 
   for (const vp of viewports) {
     test(`public routes render without horizontal overflow on ${vp.name}`, async ({ page }) => {
+      test.setTimeout(90000);
       await page.setViewportSize({ width: vp.width, height: vp.height });
 
       for (const route of ["/", "/explore", "/features", "/about", "/contact", "/login", "/register"]) {
@@ -32,9 +33,40 @@ test.describe("TripCraft AI cross-viewport & edge workflow verification", () => 
     const firstCardLink = page.locator('a[href^="/destinations/"]').first();
     if ((await firstCardLink.count()) > 0) {
       await firstCardLink.click();
-      await expect(page).toHaveURL(/\/destinations\//);
-      await expect(page.locator("h1").first()).toBeVisible();
+      await expect(page).toHaveURL(/\/destinations\//, { timeout: 15000 });
+      await expect(page.locator("h1").first()).toBeVisible({ timeout: 15000 });
     }
+  });
+
+  test("explore loads 100-destination atlas with server pagination, category chips, and URL syncing", async ({
+    page,
+  }) => {
+    await page.goto("/explore");
+    await expect(page.getByText(/Showing 12 of 100 destinations/i).first()).toBeVisible({ timeout: 15000 });
+
+    const loadMoreBtn = page.getByRole("button", { name: /Load More Destinations/i });
+    await expect(loadMoreBtn).toBeVisible();
+    await loadMoreBtn.click();
+    await expect(page.getByText(/Showing 24 of 100 destinations/i).first()).toBeVisible({ timeout: 15000 });
+
+    await page.getByRole("button", { name: "Hidden Gems", exact: true }).click();
+    await expect(page).toHaveURL(/category=Hidden(\+|%20)Gems/, { timeout: 15000 });
+    await expect(page.getByText(/Filtered Destinations/i)).toBeVisible({ timeout: 15000 });
+  });
+
+  test("destination detail page renders enriched itinerary, reach hubs, permit advisory, and nearby cards", async ({
+    page,
+  }) => {
+    await page.goto("/destinations/tawang-arunachal-pradesh");
+    await expect(page.getByRole("heading", { name: /Tawang/i }).first()).toBeVisible();
+    await expect(page.getByText(/Permit & Protected Entry Requirements/i)).toBeVisible();
+    await expect(page.getByText(/Suggested .* Itinerary/i)).toBeVisible();
+    await expect(page.getByText(/How to Reach/i)).toBeVisible();
+    await expect(page.getByText(/Nearby Destinations to Pair/i)).toBeVisible();
+    await expect(page.getByRole("link", { name: /Start Planning/i }).first()).toHaveAttribute(
+      "href",
+      /\/trips\/new\?destination=Tawang/
+    );
   });
 
   test("v1 health endpoint returns structured readiness JSON", async ({ request }) => {

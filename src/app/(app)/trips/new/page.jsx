@@ -19,6 +19,7 @@ export default async function NewTripPage({ searchParams }) {
   if (sp?.endDate) prefillParams.endDate = sp.endDate;
   if (sp?.travellers) prefillParams.travellers = sp.travellers;
   if (sp?.budget) prefillParams.budget = sp.budget;
+  if (sp?.days) prefillParams.days = sp.days;
 
   let initialDraft = null;
   if (sp?.draftTripId) {

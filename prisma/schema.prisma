@@ -262,49 +262,66 @@ model PasswordResetToken {
 // ============================================================================
 
 model Destination {
-  id                 String   @id @default(cuid())
-  slug               String   @unique
-  name               String
-  country            String
-  state              String?
-  city               String?
-  summary            String
-  description        String   @db.Text
-  coverImage         String
-  galleryImages      String[] @default([])
-  latitude           Float
-  longitude          Float
-  bestSeason         String
-  bestMonths         String[] @default([])
-  recommendedDays    Int      @default(4)
-  avgDailyCostLow    Decimal  @db.Decimal(12, 2)
-  avgDailyCostMid    Decimal  @db.Decimal(12, 2)
-  avgDailyCostHigh   Decimal  @db.Decimal(12, 2)
-  currency           String   @default("INR")
-  categories         String[] @default([])
-  tags               String[] @default([])
-  topAttractions     Json     @default("[]")
-  transportOptions   Json     @default("[]")
-  accommodationTips  Json     @default("[]")
-  localFood          Json     @default("[]")
-  accessibilityScore Int      @default(3)
-  popularityScore    Int      @default(80)
-  isFeatured         Boolean  @default(false)
-  isIndian           Boolean  @default(false)
-  isTrending         Boolean  @default(false)
-  dataSourceLabel    String   @default("Curated Editorial Guide")
+  id                  String   @id @default(cuid())
+  slug                String   @unique
+  name                String
+  country             String
+  state               String?
+  region              String?
+  city                String?
+  catalogTier         String   @default("INDIA_100")
+  summary             String
+  description         String   @db.Text
+  coverImage          String
+  galleryImages       String[] @default([])
+  latitude            Float
+  longitude           Float
+  bestSeason          String
+  bestMonths          String[] @default([])
+  recommendedDays     Int      @default(4)
+  avgDailyCostLow     Decimal  @db.Decimal(12, 2)
+  avgDailyCostMid     Decimal  @db.Decimal(12, 2)
+  avgDailyCostHigh    Decimal  @db.Decimal(12, 2)
+  currency            String   @default("INR")
+  categories          String[] @default([])
+  tags                String[] @default([])
+  travellerTypes      String[] @default(["SOLO", "COUPLE", "FAMILY", "FRIENDS"])
+  topAttractions      Json     @default("[]")
+  transportOptions    Json     @default("[]")
+  accommodationTips   Json     @default("[]")
+  localFood           Json     @default("[]")
+  culturalExperiences Json     @default("[]")
+  adventureActivities Json     @default("[]")
+  nearbyDestinations  Json     @default("[]")
+  suggestedItinerary  Json     @default("[]")
+  travelTips          Json     @default("[]")
+  nearestAirport      String?
+  nearestRailway      String?
+  permitRequirements  String?
+  accessibilityScore  Int      @default(3)
+  popularityScore     Int      @default(80)
+  isFeatured          Boolean  @default(false)
+  isIndian            Boolean  @default(false)
+  isTrending          Boolean  @default(false)
+  isHiddenGem         Boolean  @default(false)
+  dataSourceLabel     String   @default("Curated Editorial Guide")
+  lastVerifiedAt      DateTime @default(now())
 
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 
-  trips              Trip[]
-  wishlistItems      WishlistItem[]
-  savedPlaces        SavedPlace[]
+  trips               Trip[]
+  wishlistItems       WishlistItem[]
+  savedPlaces         SavedPlace[]
 
   @@index([slug])
   @@index([country])
+  @@index([state])
+  @@index([region])
+  @@index([catalogTier])
   @@index([isFeatured])
   @@index([isTrending])
+  @@index([isHiddenGem])
 }
 
 model PlaceReference {

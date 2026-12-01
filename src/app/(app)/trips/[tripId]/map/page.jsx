@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { RouteOptimizerPanel } from "@/components/maps/route-optimizer-panel";
@@ -9,33 +9,51 @@ export const metadata = {
 
 export default async function TripMapPage({ params }) {
   const user = await getCurrentUser();
+  if (!user) redirect("/login");
   const { tripId } = await params;
 
   const trip = await prisma.trip.findUnique({
     where: { id: tripId },
-    include: {
+    select: {
+      id: true,
+      ownerId: true,
+      destinationName: true,
+      destinationLat: true,
+      destinationLng: true,
       members: { where: { userId: user.id }, select: { role: true } },
       days: {
         orderBy: { dayNumber: "asc" },
-        include: { activities: { orderBy: { sortOrder: "asc" } } },
+        select: {
+          id: true,
+          dayNumber: true,
+          title: true,
+          routeDistanceKm: true,
+          routePolyline: true,
+          activities: {
+            where: { latitude: { not: null }, longitude: { not: null } },
+            orderBy: { sortOrder: "asc" },
+            select: {
+              id: true,
+              title: true,
+              locationName: true,
+              latitude: true,
+              longitude: true,
+              startTime: true,
+              endTime: true,
+              distanceFromPrevKm: true,
+              travelTimeFromPrevMin: true,
+            },
+          },
+        },
       },
     },
   });
 
   if (!trip) notFound();
 
-  const role =
-    trip.ownerId === user.id ? "OWNER" : trip.members[0]?.role || "VIEWER";
+  const role = trip.ownerId === user.id ? "OWNER" : trip.members[0]?.role;
+  if (!role) redirect("/trips");
   const canEdit = role === "OWNER" || role === "EDITOR";
-
-  const serializedDays = trip.days.map((d) => ({
-    ...d,
-    estimatedCost: Number(d.estimatedCost),
-    activities: d.activities.map((a) => ({
-      ...a,
-      estimatedCost: Number(a.estimatedCost),
-    })),
-  }));
 
   return (
     <RouteOptimizerPanel
@@ -45,7 +63,7 @@ export default async function TripMapPage({ params }) {
         destinationLat: trip.destinationLat,
         destinationLng: trip.destinationLng,
       }}
-      days={serializedDays}
+      days={trip.days}
       canEdit={canEdit}
     />
   );

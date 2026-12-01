@@ -29,6 +29,7 @@ import {
   ChevronUp,
   Clock,
   Compass,
+  Download,
   ExternalLink,
   FileDown,
   GripVertical,
@@ -69,7 +70,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { TripMap } from "@/components/maps/trip-map";
+import { LazyTripMap } from "@/components/maps/lazy-trip-map";
 import { TripCostEstimate } from "@/components/budget/trip-cost-estimate";
 import { WeatherWidget } from "@/components/weather/weather-widget";
 import { EmptyState } from "@/components/empty-state";
@@ -1020,7 +1021,7 @@ export function ItineraryWorkspace({
           </Button>
         )}
       </div>
-      <TripMap
+      <LazyTripMap
         destinationLat={trip.destinationLat}
         destinationLng={trip.destinationLng}
         destinationName={trip.destinationName}

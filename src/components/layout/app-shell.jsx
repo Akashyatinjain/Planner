@@ -24,6 +24,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
+import { NavigationLinkIcon } from "@/components/layout/navigation-link-icon";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -100,7 +101,6 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
   const SidebarLinkList = ({ onNavigate, isMobileDrawer = false }) => (
     <nav aria-label="Dashboard navigation" className="flex flex-1 flex-col gap-1 px-3 py-4">
       {navItems.map((item) => {
-        const Icon = item.icon;
         const active =
           item.href === "/trips"
             ? pathname === "/trips" ||
@@ -112,6 +112,7 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
             key={item.href}
             href={item.href}
             onClick={onNavigate}
+            aria-current={pathname === item.href ? "page" : undefined}
             className={cn(
               "flex min-h-[42px] items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-colors",
               active
@@ -121,7 +122,7 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
             )}
             title={collapsed && !isMobileDrawer ? item.label : undefined}
           >
-            <Icon className="h-4 w-4 shrink-0" />
+            <NavigationLinkIcon icon={item.icon} className="h-4 w-4 shrink-0" />
             {(!collapsed || isMobileDrawer) && <span className="flex-1 truncate">{item.label}</span>}
             {(!collapsed || isMobileDrawer) && item.badge && (
               <Badge className="px-1.5 py-0 text-[10px] tabular-nums">{item.badge}</Badge>
@@ -406,7 +407,6 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
           { href: "/trips", label: "My Trips", icon: Briefcase },
           { href: "/profile", label: "Profile", icon: User },
         ].map((item) => {
-          const Icon = item.icon;
           const active =
             item.href === "/trips"
               ? pathname === "/trips" ||
@@ -416,6 +416,7 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
             <Link
               key={item.href}
               href={item.href}
+              aria-current={pathname === item.href ? "page" : undefined}
               className={cn(
                 "flex min-h-[56px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors",
                 active ? "text-primary" : "text-muted-foreground hover:text-foreground"
@@ -428,7 +429,7 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
                   active && "bg-primary text-primary-foreground shadow-xs"
                 )}
               >
-                <Icon className="h-4 w-4" />
+                <NavigationLinkIcon icon={item.icon} className="h-4 w-4" />
               </span>
               <span>{item.label}</span>
             </Link>

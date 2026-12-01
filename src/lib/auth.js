@@ -2,6 +2,7 @@ import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import bcrypt from "bcryptjs";
+import { cache } from "react";
 import { prisma } from "./db";
 import { authConfig } from "./auth.config";
 import { checkRateLimit } from "./rate-limit";
@@ -89,9 +90,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 });
 
 /**
- * Helper to fetch the current authenticated user in Server Components & Route Handlers.
+ * Resolve the current user once per Server Component render request.
  */
-export async function getCurrentUser() {
+export const getCurrentUser = cache(async () => {
   const session = await auth();
   if (!session?.user?.id) return null;
   const user = await prisma.user.findUnique({
@@ -127,4 +128,4 @@ export async function getCurrentUser() {
     return null;
   }
   return user;
-}
+});

@@ -537,8 +537,18 @@ async function main() {
     },
   });
 
+  const { INDIAN_DESTINATIONS_100, INDIAN_DESTINATION_SLUGS } = await import("./data/indian-destinations.js");
+
+  const legacyDestinations = DESTINATIONS
+    .filter((d) => !INDIAN_DESTINATION_SLUGS.has(d.slug))
+    .map((d) => ({
+      ...d,
+      catalogTier: d.isIndian ? "LEGACY" : "GLOBAL",
+    }));
+
+  const allSeedDestinations = [...legacyDestinations, ...INDIAN_DESTINATIONS_100];
   const seededDestinations = [];
-  for (const dest of DESTINATIONS) {
+  for (const dest of allSeedDestinations) {
     const saved = await prisma.destination.upsert({
       where: { slug: dest.slug },
       update: dest,
@@ -547,8 +557,9 @@ async function main() {
     seededDestinations.push(saved);
   }
 
-  // Seed initial wishlist items for demo user
-  for (const dest of seededDestinations.slice(0, 3)) {
+  // Seed initial wishlist items for demo user from the verified India-100 catalog
+  const indianWishlistDefaults = seededDestinations.filter((d) => d.catalogTier === "INDIA_100").slice(0, 3);
+  for (const dest of indianWishlistDefaults) {
     await prisma.wishlistItem.upsert({
       where: {
         userId_destinationId: {

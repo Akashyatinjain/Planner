@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Check, Loader2, Route, Sparkles, Car, Footprints, Bike, Info } from "lucide-react";
-import { TripMap } from "@/components/maps/trip-map";
+import { LazyTripMap } from "@/components/maps/lazy-trip-map";
 import { WeatherWidget } from "@/components/weather/weather-widget";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -133,7 +133,7 @@ export function RouteOptimizerPanel({ trip, days, canEdit }) {
             )}
           </div>
 
-          <TripMap
+          <LazyTripMap
             destinationLat={trip.destinationLat}
             destinationLng={trip.destinationLng}
             destinationName={trip.destinationName}

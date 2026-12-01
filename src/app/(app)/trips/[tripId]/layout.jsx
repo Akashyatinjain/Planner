@@ -14,7 +14,16 @@ export default async function TripWorkspaceLayout({ children, params }) {
 
   const trip = await prisma.trip.findUnique({
     where: { id: tripId },
-    include: {
+    select: {
+      id: true,
+      ownerId: true,
+      title: true,
+      status: true,
+      originName: true,
+      destinationName: true,
+      startDate: true,
+      endDate: true,
+      durationDays: true,
       members: {
         where: { userId: user.id },
         select: { role: true },

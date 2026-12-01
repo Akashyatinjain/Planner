@@ -1,5 +1,8 @@
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
-import { getDestinationBySlugSafe } from "@/lib/curated-destinations";
+import {
+  getDestinationBySlugSafe,
+  getNearbyDestinationsSafe,
+} from "@/lib/curated-destinations";
 
 export async function GET(_request, { params }) {
   try {
@@ -8,7 +11,9 @@ export async function GET(_request, { params }) {
     if (!destination) {
       return apiError("Destination not found.", 404);
     }
-    return apiSuccess({ destination });
+
+    const nearby = await getNearbyDestinationsSafe(destination, 4);
+    return apiSuccess({ destination, nearby });
   } catch (error) {
     return handleApiError(error);
   }

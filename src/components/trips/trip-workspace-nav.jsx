@@ -16,6 +16,7 @@ import {
   Calendar,
   MapPin,
 } from "lucide-react";
+import { NavigationLinkIcon } from "@/components/layout/navigation-link-icon";
 import { Badge } from "@/components/ui/badge";
 import { cn, formatDateRange } from "@/lib/utils";
 import { TRIP_STATUS_LABELS } from "@/lib/constants";
@@ -72,12 +73,12 @@ export function TripWorkspaceNav({ trip, role }) {
         className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto border-t border-border/70 px-1 pt-3"
       >
         {tabs.map((tab) => {
-          const Icon = tab.icon;
           const active = pathname === tab.href || (tab.alias && pathname === tab.alias);
           return (
             <Link
               key={tab.href}
               href={tab.href}
+              aria-current={active ? "page" : undefined}
               className={cn(
                 "inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition-colors sm:text-sm",
                 active
@@ -85,7 +86,7 @@ export function TripWorkspaceNav({ trip, role }) {
                   : "text-muted-foreground hover:bg-muted hover:text-foreground"
               )}
             >
-              <Icon className="h-3.5 w-3.5" />
+              <NavigationLinkIcon icon={tab.icon} className="h-3.5 w-3.5" />
               {tab.label}
             </Link>
           );

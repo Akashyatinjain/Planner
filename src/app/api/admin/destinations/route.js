@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/authorization";
 import { apiSuccess, handleApiError, readJson } from "@/lib/api-response";
 import { slugify } from "@/lib/utils";
+import { invalidateDestinationCatalogCache } from "@/lib/curated-destinations";
 
 const destSchema = z.object({
   name: z.string().trim().min(2),
@@ -40,6 +41,7 @@ export async function POST(request) {
         dataSourceLabel: "Admin Curated Guide",
       },
     });
+    invalidateDestinationCatalogCache();
 
     return apiSuccess({ destination }, 201);
   } catch (error) {
@@ -55,6 +57,7 @@ export async function DELETE(request) {
     if (!id) return handleApiError(new Error("id required"));
 
     await prisma.destination.delete({ where: { id } });
+    invalidateDestinationCatalogCache();
     return apiSuccess({ deleted: true });
   } catch (error) {
     return handleApiError(error);

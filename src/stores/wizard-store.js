@@ -155,6 +155,16 @@ export const useWizardStore = create(
           if (params.destination) updates.destinationName = params.destination;
           if (params.startDate) updates.startDate = params.startDate;
           if (params.endDate) updates.endDate = params.endDate;
+          if (params.days && !params.endDate) {
+            const daysInt = Math.max(2, Math.min(Number(params.days) || 3, 21));
+            const baseStart = params.startDate ? new Date(params.startDate) : new Date(state.form.startDate || Date.now() + 14 * 86400000);
+            if (!Number.isNaN(baseStart.getTime())) {
+              const computedEnd = new Date(baseStart);
+              computedEnd.setDate(computedEnd.getDate() + (daysInt - 1));
+              updates.startDate = baseStart.toISOString().slice(0, 10);
+              updates.endDate = computedEnd.toISOString().slice(0, 10);
+            }
+          }
           if (params.travellers) {
             const count = Math.max(1, Number(params.travellers) || 1);
             updates.adultsCount = count;

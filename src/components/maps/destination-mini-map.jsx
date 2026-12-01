@@ -2,10 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { Map as MapLibreMap, Marker, NavigationControl, Popup } from "maplibre-gl";
-import "maplibre-gl/dist/maplibre-gl.css";
-
-const DEFAULT_STYLE =
-  process.env.NEXT_PUBLIC_MAPLIBRE_STYLE || "https://demotiles.maplibre.org/style.json";
+import { configureMapLibreWorker, mapStyle } from "./maplibre";
 
 export function DestinationMiniMap({ latitude, longitude, name }) {
   const containerRef = useRef(null);
@@ -13,9 +10,10 @@ export function DestinationMiniMap({ latitude, longitude, name }) {
   useEffect(() => {
     if (!containerRef.current || latitude === undefined || longitude === undefined) return;
 
+    configureMapLibreWorker();
     const map = new MapLibreMap({
       container: containerRef.current,
-      style: DEFAULT_STYLE,
+      style: mapStyle,
       center: [longitude, latitude],
       zoom: 9,
       attributionControl: true,
