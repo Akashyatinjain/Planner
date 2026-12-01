@@ -15,7 +15,7 @@ export async function POST(request, { params }) {
     const body = await readJson(request);
     const { action } = respondSchema.parse(body);
 
-    const invite = await prisma.tripInvitation.findUnique({
+    const invite = await prisma.tripInvitation.findFirst({
       where: { token, tokenHash: null },
       include: { trip: { select: { ownerId: true } } },
     });
