@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { apiRequest } from "@/lib/api-client";
 import {
   ArrowRight,
   Compass,
@@ -153,6 +154,7 @@ export function ExploreClient({
   });
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   const savedSet = useMemo(() => new Set(initialSavedIds), [initialSavedIds]);
@@ -197,39 +199,40 @@ export function ExploreClient({
       const controller = new AbortController();
       abortRef.current = controller;
 
-      if (append) setLoadingMore(true);
-      else setLoading(true);
+      setLoadError(null);
+      setLoading(!append);
+      setLoadingMore(append);
 
       try {
         const apiParams = buildQueryString(nextFilters, page);
         apiParams.set("limit", "12");
-        const res = await fetch(`/api/destinations?${apiParams.toString()}`, {
+        const { data } = await apiRequest(`/api/destinations?${apiParams.toString()}`, {
           signal: controller.signal,
         });
-        const json = await res.json();
-        if (json?.ok && json?.data) {
-          setDestinations((prev) =>
-            append ? [...prev, ...(json.data.destinations || [])] : json.data.destinations || []
-          );
-          setMeta({
-            total: json.data.total ?? 0,
-            page: json.data.page ?? page,
-            totalPages: json.data.totalPages ?? 1,
-            hasMore: Boolean(json.data.hasMore),
-            isPersonalized: Boolean(json.data.isPersonalized),
-            activeMonth: json.data.activeMonth || meta.activeMonth,
-          });
-        }
-      } catch (err) {
-        if (err?.name !== "AbortError") {
-          // Retain visible state gracefully on transient network issue
+        if (controller.signal.aborted) return;
+        setDestinations((prev) =>
+          append ? [...prev, ...(data.destinations || [])] : data.destinations || []
+        );
+        setMeta((prev) => ({
+          total: data.total ?? 0,
+          page: data.page ?? page,
+          totalPages: data.totalPages ?? 1,
+          hasMore: Boolean(data.hasMore),
+          isPersonalized: Boolean(data.isPersonalized),
+          activeMonth: data.activeMonth || prev.activeMonth,
+        }));
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setLoadError({ message: error.message, page, append });
         }
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
-    [buildQueryString, meta.activeMonth]
+    [buildQueryString]
   );
 
   // Sync URL query params + fetch on filter change (skipping initial SSR frame)
@@ -248,6 +251,8 @@ export function ExploreClient({
 
     fetchDestinations(filters, 1, false);
   }, [filters, buildQueryString, fetchDestinations]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   // Debounce search text cleanly
   useEffect(() => {
@@ -692,6 +697,18 @@ export function ExploreClient({
             </span>
           </div>
         </div>
+
+        {loadError && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 p-3">
+            <p role="alert" className="text-sm text-destructive">{loadError.message}</p>
+            <Button
+              variant="outline"
+              onClick={() => fetchDestinations(filters, loadError.page, loadError.append)}
+            >
+              Try again
+            </Button>
+          </div>
+        )}
 
         {loading ? (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">

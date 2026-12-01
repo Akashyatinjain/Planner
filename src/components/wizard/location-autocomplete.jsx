@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { MapPin, CheckCircle2, Loader2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { apiRequest } from "@/lib/api-client";
 
 export function LocationAutocomplete({
   id,
@@ -16,6 +17,7 @@ export function LocationAutocomplete({
   const [results, setResults] = useState([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
   const wrapperRef = useRef(null);
 
   useEffect(() => {
@@ -30,27 +32,30 @@ export function LocationAutocomplete({
 
   useEffect(() => {
     const q = (value || "").trim();
-    if (q.length < 2) {
-      setResults([]);
-      return;
-    }
+    setSearchFailed(false);
+    setLoading(false);
+    setResults([]);
+    if (q.length < 2) return;
 
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const res = await fetch(`/api/places/autocomplete?q=${encodeURIComponent(q)}`);
-        const json = await res.json();
-        if (res.ok) {
-          setResults(json?.data?.results || []);
-        }
+        const { data } = await apiRequest(`/api/places/autocomplete?q=${encodeURIComponent(q)}`, {
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted) setResults(data?.results || []);
       } catch {
-        setResults([]);
+        if (!controller.signal.aborted) setSearchFailed(true);
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     }, 260);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [value]);
 
   return (
@@ -77,6 +82,12 @@ export function LocationAutocomplete({
           ) : null}
         </div>
       </div>
+
+      {open && searchFailed && (
+        <p role="status" className="mt-1 text-xs text-muted-foreground">
+          City suggestions are unavailable. You can still enter a city manually.
+        </p>
+      )}
 
       {open && results.length > 0 && (
         <ul

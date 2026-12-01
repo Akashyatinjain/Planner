@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Search } from "lucide-react";
@@ -20,32 +21,22 @@ export function AdminUsersClient({ initialUsers }) {
 
   async function toggleRole(user) {
     const nextRole = user.role === "ADMIN" ? "USER" : "ADMIN";
-    const res = await fetch(`/api/admin/users/${user.id}`, {
+    const result = await apiAction(`/api/admin/users/${user.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ role: nextRole }),
     });
-    const json = await res.json();
-    if (!res.ok) {
-      toast.error(json.error || "Failed to update role.");
-      return;
-    }
+    if (!result) return;
     setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, role: nextRole } : u)));
     toast.success(`Role updated to ${nextRole}.`);
   }
 
   async function toggleDisabled(user) {
     const nextDisabled = !user.isDisabled;
-    const res = await fetch(`/api/admin/users/${user.id}`, {
+    const result = await apiAction(`/api/admin/users/${user.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ isDisabled: nextDisabled }),
     });
-    const json = await res.json();
-    if (!res.ok) {
-      toast.error(json.error || "Action failed.");
-      return;
-    }
+    if (!result) return;
     setUsers((prev) =>
       prev.map((u) => (u.id === user.id ? { ...u, isDisabled: nextDisabled } : u))
     );

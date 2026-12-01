@@ -238,7 +238,7 @@ export function handleV1ApiError(error, { requestId, route, userId } = {}) {
   logger.error("Unhandled API exception", { requestId: reqId, route, userId, error });
   return apiV1Error({
     code: "INTERNAL_ERROR",
-    message: "An unexpected server error occurred.",
+    message: "An unexpected server error occurred. Try again shortly.",
     status: 500,
     requestId: reqId,
   });

@@ -58,6 +58,8 @@ export function AssistantClient({
   const [messages, setMessages] = useState(initialMessages);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const historyRequest = useRef(null);
   const [applyingId, setApplyingId] = useState(null);
   const bottomRef = useRef(null);
 
@@ -67,36 +69,41 @@ export function AssistantClient({
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  useEffect(() => () => historyRequest.current?.abort(), []);
+
   async function loadHistory(tripId) {
+    historyRequest.current?.abort();
+    const controller = new AbortController();
+    historyRequest.current = controller;
     const activeTripId = tripId && tripId !== "NONE" ? tripId : "";
     const query = activeTripId ? `?tripId=${encodeURIComponent(activeTripId)}` : "";
+    setLoadingHistory(true);
     try {
-      const listRes = await apiRequest(`/api/v1/assistant/conversations${query}`);
-      const conv = listRes.conversations?.[0];
-      if (!conv) {
-        setConversationId(null);
-        setMessages([]);
-        return;
-      }
-      const detail = await apiRequest(`/api/v1/assistant/conversations/${conv.id}`);
-      setConversationId(detail.conversation.id);
-      setMessages(detail.conversation.messages || []);
-    } catch {
-      setConversationId(null);
-      setMessages([]);
+      const options = { signal: controller.signal };
+      const { data } = await apiRequest(`/api/v1/assistant/conversations${query}`, options);
+      const conv = data.conversations?.[0];
+      if (!conv) return;
+      const detail = await apiRequest(`/api/v1/assistant/conversations/${conv.id}`, options);
+      if (controller.signal.aborted) return;
+      setConversationId(detail.data.conversation.id);
+      setMessages(detail.data.conversation.messages || []);
+    } catch (error) {
+      if (!controller.signal.aborted) toast.error(error.message || "Could not load chat history.");
+    } finally {
+      if (!controller.signal.aborted) setLoadingHistory(false);
     }
   }
 
   async function handleTripChange(newId) {
     setSelectedTripId(newId);
     setConversationId(null);
+    setMessages([]);
     await loadHistory(newId);
   }
 
   async function sendMessage(text) {
     const content = (text ?? input).trim();
-    if (!content) return;
-    setInput("");
+    if (!content || sending || loadingHistory) return;
     setSending(true);
 
     const optimisticUserMsg = {
@@ -108,14 +115,15 @@ export function AssistantClient({
     setMessages((prev) => [...prev, optimisticUserMsg]);
 
     try {
-      const data = await apiRequest("/api/v1/assistant/chat", {
+      const { data } = await apiRequest("/api/v1/assistant/chat", {
         method: "POST",
-        body: {
+        body: JSON.stringify({
           tripId: selectedTripId === "NONE" ? null : selectedTripId,
           conversationId,
           message: content,
-        },
+        }),
       });
+      if (text == null) setInput("");
       setConversationId(data.conversationId || conversationId);
       setMessages((prev) => [
         ...prev.filter((m) => m.id !== optimisticUserMsg.id),
@@ -158,7 +166,7 @@ export function AssistantClient({
     try {
       await apiRequest(`/api/v1/assistant/proposals/${messageId}/apply`, {
         method: "POST",
-        body: { decision },
+        body: JSON.stringify({ decision }),
       });
       setMessages((prev) =>
         prev.map((m) =>
@@ -201,7 +209,7 @@ export function AssistantClient({
         </div>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-          <Select value={selectedTripId} onValueChange={handleTripChange}>
+          <Select value={selectedTripId} onValueChange={handleTripChange} disabled={sending}>
             <SelectTrigger className="w-full sm:w-64">
               <SelectValue placeholder="Select a trip context" />
             </SelectTrigger>
@@ -232,7 +240,7 @@ export function AssistantClient({
               variant="ghost"
               size="sm"
               onClick={handleClear}
-              disabled={messages.length === 0}
+              disabled={sending || loadingHistory || messages.length === 0}
               className="gap-1.5 text-destructive"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -445,9 +453,9 @@ export function AssistantClient({
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="Ask TripCraft AI to validate schedules, check weather/India advisories, optimize routes, or reduce costs..."
-          disabled={sending}
+          disabled={sending || loadingHistory}
         />
-        <Button type="submit" disabled={sending || !input.trim()} className="gap-1.5">
+        <Button type="submit" disabled={sending || loadingHistory || !input.trim()} className="gap-1.5">
           {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
           Send
         </Button>

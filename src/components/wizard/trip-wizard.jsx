@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { ArrowLeft, ArrowRight, Check, Loader2, RotateCcw, Save, Sparkles } from "lucide-react";
 import { useWizardStore } from "@/stores/wizard-store";
 import { apiRequest } from "@/lib/api-client";
+import { apiAction } from "@/lib/api-action";
 import { WizardStepBasics } from "@/features/trips/components/wizard-step-basics";
 import { WizardStepBudgetTransit } from "@/features/trips/components/wizard-step-budget-transit";
 import {
@@ -47,7 +48,7 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
   const [activeJob, setActiveJob] = useState(null);
   const [generationError, setGenerationError] = useState("");
   const savedGenerationTrip = useRef(null);
-  const cancelledRef = useRef(false);
+  const [cancellingGeneration, setCancellingGeneration] = useState(false);
 
   useEffect(() => {
     if (initialDraft) {
@@ -119,13 +120,14 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
   }
 
   async function saveTripRecord(status = "DRAFT") {
+    const payload = { ...form, title: form.title?.trim() || undefined, status };
+
     if (draftTripId) {
       try {
         const { data } = await apiRequest(`/api/v1/trips/${draftTripId}`, {
           method: "PATCH",
           body: JSON.stringify({
-            ...form,
-            status,
+            ...payload,
             expectedVersion: draftVersion,
           }),
         });
@@ -138,10 +140,7 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
 
     const { data } = await apiRequest("/api/v1/trips", {
       method: "POST",
-      body: JSON.stringify({
-        ...form,
-        status,
-      }),
+      body: JSON.stringify(payload),
     });
     setDraftMeta(data.trip.id, data.trip.version || 1);
     return data.trip;
@@ -155,7 +154,9 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
       toast.success("Trip draft saved cleanly!");
       router.push(`/trips/${trip.id}`);
     } catch (err) {
-      toast.error(err.message);
+      toast.error(err.message || "Could not save the trip draft.", {
+        description: err.requestId ? `Request reference ${err.requestId}` : undefined,
+      });
     } finally {
       setSavingDraft(false);
     }
@@ -163,7 +164,7 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
 
   async function pollGenerationJob(jobId) {
     const deadline = Date.now() + 90_000;
-    while (Date.now() < deadline && !cancelledRef.current) {
+    while (Date.now() < deadline) {
       const { data } = await apiRequest(`/api/v1/generation-jobs/${jobId}`, {
         method: "GET",
       });
@@ -184,21 +185,17 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
   }
 
   async function handleCancelGeneration() {
-    if (!activeJob?.id) return;
-    cancelledRef.current = true;
+    if (!activeJob?.id || cancellingGeneration) return;
+    setCancellingGeneration(true);
     try {
-      await apiRequest(`/api/v1/generation-jobs/${activeJob.id}/cancel`, {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
-    } catch {
-      // Handled via loop state
+      await apiAction(`/api/v1/generation-jobs/${activeJob.id}/cancel`, { method: "POST" });
+    } finally {
+      setCancellingGeneration(false);
     }
   }
 
   async function handleGenerateItinerary() {
     if (!validateStep(1) || !validateStep(2)) return;
-    cancelledRef.current = false;
     setGenerating(true);
     setGenerationError("");
     setActiveJob({ status: "QUEUED", currentStage: "QUEUED", progressPct: 5 });
@@ -227,8 +224,9 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
       toast.success("Your verified itinerary is ready!");
       router.push(`/trips/${tripId}/itinerary`);
     } catch (err) {
-      setGenerationError(err.message || "Generation failed. You can retry safely.");
-      toast.error(err.message || "Generation failed.");
+      const message = err.message || "Could not generate the itinerary.";
+      setGenerationError(err.requestId ? `${message} Reference ${err.requestId}` : message);
+      toast.error(message);
     } finally {
       setGenerating(false);
     }
@@ -343,6 +341,7 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
               activeJob={activeJob}
               generationError={generationError}
               onCancelGeneration={handleCancelGeneration}
+              cancellingGeneration={cancellingGeneration}
             />
           )}
         </CardContent>

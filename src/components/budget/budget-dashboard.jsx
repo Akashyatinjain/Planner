@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -144,15 +145,11 @@ export function BudgetDashboard({ trip, categories, expenses, members, canEdit, 
           warningThreshold: Number(vals.warningThreshold) || 80,
         })),
       };
-      const res = await fetch(`/api/trips/${trip.id}/budget`, {
+      const result = await apiAction(`/api/trips/${trip.id}/budget`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      if (!res.ok) {
-        toast.error("Could not update category budgets.");
-        return;
-      }
+      if (!result) return;
       toast.success("Category budgets saved.");
       setEditOpen(false);
       router.refresh();

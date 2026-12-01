@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -104,18 +105,15 @@ export function ExpensesWorkspace({
   async function handleReceiptUpload(e) {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = "";
     setUploadingReceipt(true);
     try {
       const formData = new FormData();
       formData.append("file", file);
       formData.append("folder", `receipts/${trip.id}`);
-      const res = await fetch("/api/upload", { method: "POST", body: formData });
-      const json = await res.json();
-      if (!res.ok) {
-        toast.error(json.error || "Receipt upload failed");
-        return;
-      }
-      setReceiptUrl(json.data.url);
+      const result = await apiAction("/api/upload", { method: "POST", body: formData });
+      if (!result) return;
+      setReceiptUrl(result.data.url);
       toast.success("Receipt attached!");
     } finally {
       setUploadingReceipt(false);
@@ -136,9 +134,8 @@ export function ExpensesWorkspace({
         value: Number(customSplitValues[uid] ?? (splitMethod === "SHARES" ? 1 : 0)),
       }));
 
-      const res = await fetch(`/api/trips/${trip.id}/expenses`, {
+      const result = await apiAction(`/api/trips/${trip.id}/expenses`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title,
           amount: Number(amount),
@@ -153,13 +150,9 @@ export function ExpensesWorkspace({
           participants,
         }),
       });
-      const json = await res.json();
-      if (!res.ok) {
-        toast.error(json.error || "Failed to save expense.");
-        return;
-      }
+      if (!result) return;
 
-      setExpenses((prev) => [json.data.expense, ...prev]);
+      setExpenses((prev) => [result.data.expense, ...prev]);
       setModalOpen(false);
       setTitle("");
       setAmount("");
@@ -173,22 +166,18 @@ export function ExpensesWorkspace({
 
   async function handleDeleteExpense(expenseId) {
     if (!window.confirm("Remove this expense?")) return;
-    const res = await fetch(`/api/trips/${trip.id}/expenses/${expenseId}`, {
+    const result = await apiAction(`/api/trips/${trip.id}/expenses/${expenseId}`, {
       method: "DELETE",
     });
-    if (!res.ok) {
-      toast.error("Could not delete expense.");
-      return;
-    }
+    if (!result) return;
     setExpenses((prev) => prev.filter((e) => e.id !== expenseId));
     toast.success("Expense removed.");
     router.refresh();
   }
 
   async function handleRecordSettlement(suggestion) {
-    const res = await fetch(`/api/trips/${trip.id}/settlements`, {
+    const result = await apiAction(`/api/trips/${trip.id}/settlements`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         fromUserId: suggestion.fromUserId,
         toUserId: suggestion.toUserId,
@@ -196,24 +185,17 @@ export function ExpensesWorkspace({
         confirmImmediately: true,
       }),
     });
-    const json = await res.json();
-    if (!res.ok) {
-      toast.error(json.error || "Could not record settlement.");
-      return;
-    }
-    setSettlements((prev) => [json.data.settlement, ...prev]);
+    if (!result) return;
+    setSettlements((prev) => [result.data.settlement, ...prev]);
     toast.success("Settlement recorded!");
     router.refresh();
   }
 
   async function handleConfirmSettlement(settlementId) {
-    const res = await fetch(`/api/trips/${trip.id}/settlements/${settlementId}`, {
+    const result = await apiAction(`/api/trips/${trip.id}/settlements/${settlementId}`, {
       method: "PATCH",
     });
-    if (!res.ok) {
-      toast.error("Could not confirm settlement.");
-      return;
-    }
+    if (!result) return;
     setSettlements((prev) =>
       prev.map((s) => (s.id === settlementId ? { ...s, status: "CONFIRMED" } : s))
     );

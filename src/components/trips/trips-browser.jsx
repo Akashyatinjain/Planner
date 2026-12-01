@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -46,12 +47,8 @@ export function TripsBrowser({ initialTrips, currentUserId, initialSearch = "" }
   async function handleDelete(tripId, title) {
     if (!window.confirm(`Delete "${title}"? This action cannot be undone.`)) return;
     try {
-      const res = await fetch(`/api/trips/${tripId}`, { method: "DELETE" });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error || "Could not delete trip.");
-        return;
-      }
+      const result = await apiAction(`/api/trips/${tripId}`, { method: "DELETE" });
+      if (!result) return;
       setTrips((prev) => prev.filter((t) => t.id !== tripId));
       toast.success("Trip deleted.");
       router.refresh();

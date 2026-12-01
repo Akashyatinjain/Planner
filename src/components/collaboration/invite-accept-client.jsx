@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { apiRequest } from "@/lib/api-client";
 import { toast } from "sonner";
 import { Check, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,34 +11,33 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 export function InviteAcceptClient({ token, hashed, tripTitle, inviterName, role }) {
   const router = useRouter();
   const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
 
   async function respond(action) {
+    if (submitting) return;
     setSubmitting(true);
+    setErrorMessage("");
     try {
       const encodedToken = encodeURIComponent(token);
       const endpoint = hashed
         ? `/api/v1/invitations/${encodedToken}/accept`
         : `/api/invitations/${encodedToken}/respond`;
-      const res = await fetch(endpoint, {
+      const { data } = await apiRequest(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action }),
       });
-      const json = await res.json();
-      if (!res.ok) {
-        const message = typeof json.error === "string" ? json.error : json.error?.message;
-        toast.error(message || "Could not process invitation.");
-        return;
-      }
 
       if (action === "ACCEPT") {
         toast.success(`You joined "${tripTitle}"!`);
-        router.push(`/trips/${json.data.tripId}/itinerary`);
+        router.push(`/trips/${data.tripId}/itinerary`);
       } else {
         toast.info("Invitation declined.");
         router.push("/dashboard");
       }
       router.refresh();
+    } catch (error) {
+      const message = error.message || "Could not process invitation.";
+      setErrorMessage(error.requestId ? `${message} Reference ${error.requestId}` : message);
     } finally {
       setSubmitting(false);
     }
@@ -52,6 +52,11 @@ export function InviteAcceptClient({ token, hashed, tripTitle, inviterName, role
           <strong>{tripTitle}</strong> as a <strong>{role}</strong>.
         </CardDescription>
       </CardHeader>
+      {errorMessage && (
+        <p role="alert" className="mx-6 mb-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+          {errorMessage}
+        </p>
+      )}
       <CardContent className="flex gap-3">
         <Button
           onClick={() => respond("ACCEPT")}

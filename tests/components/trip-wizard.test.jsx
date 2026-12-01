@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { TripWizard } from "@/components/wizard/trip-wizard";
 import { useWizardStore } from "@/stores/wizard-store";
+import { tripCreateSchema } from "@/schemas/trip.schema";
+import { TRAVEL_INTERESTS } from "@/lib/constants";
 
 const pushMock = vi.fn();
 
@@ -14,6 +16,7 @@ vi.mock("sonner", () => ({
 }));
 
 afterEach(() => {
+  cleanup();
   vi.unstubAllGlobals();
   pushMock.mockClear();
   useWizardStore.getState().resetWizard();
@@ -26,10 +29,12 @@ it("enqueues 202 itinerary generation job, polls progress, and retries safely on
     draftVersion: 1,
     form: {
       ...useWizardStore.getState().form,
-      originName: "Delhi, India",
-      destinationName: "Manali, India",
-      startDate: "2026-12-17",
-      endDate: "2026-12-23",
+      title: "",
+      originName: "Ahmedabad",
+      destinationName: "Ahmedabad",
+      startDate: "2026-12-15",
+      endDate: "2026-12-19",
+      interests: TRAVEL_INTERESTS,
     },
   });
 
@@ -75,6 +80,14 @@ it("enqueues 202 itinerary generation job, polls progress, and retries safely on
   fireEvent.click(screen.getByRole("button", { name: "Retry AI Generation" }));
 
   await waitFor(() => expect(pushMock).toHaveBeenCalledWith("/trips/saved-trip/itinerary"));
+  const submittedTrip = JSON.parse(fetchMock.mock.calls[0][1].body);
+  expect(tripCreateSchema.parse(submittedTrip)).toMatchObject({
+    originName: "Ahmedabad",
+    destinationName: "Ahmedabad",
+    interests: TRAVEL_INTERESTS,
+    status: "PLANNING",
+  });
+  expect(submittedTrip).not.toHaveProperty("title");
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
     "/api/v1/trips",
     "/api/v1/trips/saved-trip/itinerary/generate",

@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { apiAction } from "@/lib/api-action";
+import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   DndContext,
@@ -348,6 +349,7 @@ export function ItineraryWorkspace({
   const [days, setDays] = useState(initialDays);
   const [undoStack, setUndoStack] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
+  const savingOrder = useRef(false);
   const [selectedActivityId, setSelectedActivityId] = useState(null);
   const [alternativesDayId, setAlternativesDayId] = useState(null);
   const [expandedDays, setExpandedDays] = useState(() =>
@@ -515,9 +517,8 @@ export function ItineraryWorkspace({
     setSavingActivity(true);
     try {
       if (editingActivity) {
-        const res = await fetch(`/api/trips/${trip.id}/activities/${editingActivity.id}`, {
+        const result = await apiAction(`/api/trips/${trip.id}/activities/${editingActivity.id}`, {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             ...formState,
             durationMinutes: Number(formState.durationMinutes),
@@ -525,12 +526,8 @@ export function ItineraryWorkspace({
             expectedVersion: editingActivity.version,
           }),
         });
-        const json = await res.json();
-        if (!res.ok) {
-          toast.error(json.error || "Update failed.");
-          return;
-        }
-        const updated = json.data.activity;
+        if (!result) return;
+        const updated = result.data.activity;
         setDays((prev) =>
           prev.map((d) => ({
             ...d,
@@ -539,9 +536,8 @@ export function ItineraryWorkspace({
         );
         toast.success("Activity updated!");
       } else {
-        const res = await fetch(`/api/trips/${trip.id}/activities`, {
+        const result = await apiAction(`/api/trips/${trip.id}/activities`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             dayId: targetDayId,
             ...formState,
@@ -549,12 +545,8 @@ export function ItineraryWorkspace({
             estimatedCost: Number(formState.estimatedCost),
           }),
         });
-        const json = await res.json();
-        if (!res.ok) {
-          toast.error(json.error || "Could not add activity.");
-          return;
-        }
-        const created = json.data.activity;
+        if (!result) return;
+        const created = result.data.activity;
         setDays((prev) =>
           prev.map((d) =>
             d.id === targetDayId ? { ...d, activities: [...d.activities, created] } : d
@@ -570,207 +562,163 @@ export function ItineraryWorkspace({
   }
 
   async function handleToggleComplete(activity) {
-    const prevDays = days;
-    setDays((curr) =>
-      curr.map((d) => ({
-        ...d,
-        activities: d.activities.map((a) =>
-          a.id === activity.id ? { ...a, isCompleted: !a.isCompleted } : a
+    const result = await apiAction(`/api/trips/${trip.id}/activities/${activity.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ isCompleted: !activity.isCompleted }),
+    });
+    if (!result) return;
+    setDays((current) =>
+      current.map((day) => ({
+        ...day,
+        activities: day.activities.map((item) =>
+          item.id === activity.id
+            ? { ...item, isCompleted: result.data.activity.isCompleted }
+            : item
         ),
       }))
     );
-
-    const res = await fetch(`/api/trips/${trip.id}/activities/${activity.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isCompleted: !activity.isCompleted }),
-    });
-    if (!res.ok) {
-      setDays(prevDays);
-      toast.error("Failed to update status.");
-    }
   }
 
   async function handleToggleLock(activity) {
-    const prevDays = days;
-    setDays((curr) =>
-      curr.map((d) => ({
-        ...d,
-        activities: d.activities.map((a) =>
-          a.id === activity.id ? { ...a, isLocked: !a.isLocked } : a
+    const result = await apiAction(`/api/trips/${trip.id}/activities/${activity.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ isLocked: !activity.isLocked }),
+    });
+    if (!result) return;
+    const { isLocked } = result.data.activity;
+    setDays((current) =>
+      current.map((day) => ({
+        ...day,
+        activities: day.activities.map((item) =>
+          item.id === activity.id ? { ...item, isLocked } : item
         ),
       }))
     );
-
-    const res = await fetch(`/api/trips/${trip.id}/activities/${activity.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isLocked: !activity.isLocked }),
-    });
-    if (!res.ok) {
-      setDays(prevDays);
-      toast.error("Failed to toggle lock.");
-    } else {
-      toast.success(!activity.isLocked ? "Activity locked from auto-reorder" : "Activity unlocked");
-    }
+    toast.success(isLocked ? "Activity locked from auto-reorder" : "Activity unlocked");
   }
 
   async function handleDeleteActivity(activity) {
     if (!window.confirm(`Remove "${activity.title}"?`)) return;
-    const prevDays = days;
-    setDays((curr) =>
-      curr.map((d) => ({
-        ...d,
-        activities: d.activities.filter((a) => a.id !== activity.id),
-      }))
-    );
 
-    const res = await fetch(`/api/trips/${trip.id}/activities/${activity.id}`, {
+    const result = await apiAction(`/api/trips/${trip.id}/activities/${activity.id}`, {
       method: "DELETE",
     });
-    if (!res.ok) {
-      setDays(prevDays);
-      toast.error("Could not delete activity.");
-    } else {
-      toast.success("Activity removed.");
-      router.refresh();
-    }
+    if (!result) return;
+    setDays((current) =>
+      current.map((day) => ({
+        ...day,
+        activities: day.activities.filter((item) => item.id !== activity.id),
+      }))
+    );
+    toast.success("Activity removed.");
+    router.refresh();
   }
 
   async function handleMoveToDay(activity, newDayId) {
     if (activity.dayId === newDayId) return;
-    const prevDays = days;
     const targetDay = days.find((d) => d.id === newDayId);
     if (!targetDay) return;
 
-    setDays((curr) =>
-      curr.map((d) => {
-        if (d.id === activity.dayId) {
-          return { ...d, activities: d.activities.filter((a) => a.id !== activity.id) };
-        }
-        if (d.id === newDayId) {
-          return {
-            ...d,
-            activities: [...d.activities, { ...activity, dayId: newDayId }],
-          };
-        }
-        return d;
-      })
-    );
-
-    try {
-      await apiRequest(`/api/v1/trips/${trip.id}/activities/reorder`, {
-        method: "POST",
-        body: JSON.stringify({
-          dayId: activity.dayId,
-          targetDayId: newDayId,
-          activityId: activity.id,
-          orderedActivityIds: [...targetDay.activities.map((a) => a.id), activity.id],
-        }),
-      });
-      toast.success(`Moved to Day ${targetDay.dayNumber}`);
-      router.refresh();
-    } catch {
-      setDays(prevDays);
-      toast.error("Could not move activity.");
-    }
-  }
-
-  function recordSnapshot(nextDays) {
-    setUndoStack((prev) => [...prev.slice(-9), days]);
-    setRedoStack([]);
-    setDays(nextDays);
-  }
-
-  async function syncDayOrderToServer(dayId, orderedActivities) {
-    await apiRequest(`/api/v1/trips/${trip.id}/activities/reorder`, {
+    const result = await apiAction(`/api/v1/trips/${trip.id}/activities/reorder`, {
       method: "POST",
       body: JSON.stringify({
-        dayId,
-        orderedActivityIds: orderedActivities.map((a) => a.id),
+        dayId: activity.dayId,
+        targetDayId: newDayId,
+        activityId: activity.id,
+        orderedActivityIds: [...targetDay.activities.map((item) => item.id), activity.id],
       }),
     });
+    if (!result) return;
+    setDays((current) =>
+      current.map((day) => {
+        const activities = day.activities.filter((item) => item.id !== activity.id);
+        return {
+          ...day,
+          activities: day.id === newDayId ? [...activities, { ...activity, dayId: newDayId }] : activities,
+        };
+      })
+    );
+    toast.success(`Moved to Day ${targetDay.dayNumber}`);
+    router.refresh();
+  }
+
+  async function saveDayOrder(dayId, orderedIds) {
+    if (savingOrder.current) return false;
+    const day = days.find((item) => item.id === dayId);
+    const currentIds = new Set(day?.activities.map((activity) => activity.id));
+    if (currentIds.size !== orderedIds.length || orderedIds.some((id) => !currentIds.has(id))) {
+      toast.error("The activities on this day changed. Reload the itinerary and try again.");
+      return false;
+    }
+
+    savingOrder.current = true;
+    try {
+      const result = await apiAction(`/api/v1/trips/${trip.id}/activities/reorder`, {
+        method: "POST",
+        body: JSON.stringify({ dayId, orderedActivityIds: orderedIds }),
+      });
+      if (!result) return false;
+      const positions = new Map(orderedIds.map((id, index) => [id, index]));
+      setDays((current) =>
+        current.map((item) => {
+          if (item.id !== dayId) return item;
+          const sorted = [...item.activities].sort(
+            (a, b) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity)
+          );
+          return { ...item, activities: sorted.map((activity, sortOrder) => ({ ...activity, sortOrder })) };
+        })
+      );
+      return true;
+    } finally {
+      savingOrder.current = false;
+    }
   }
 
   async function handleKeyboardReorder(dayId, fromIdx, toIdx) {
     const day = days.find((d) => d.id === dayId);
-    if (!day || toIdx < 0 || toIdx >= day.activities.length) return;
-    const reordered = arrayMove(day.activities, fromIdx, toIdx).map((a, idx) => ({
-      ...a,
-      sortOrder: idx,
-    }));
-    const prevDays = days;
-    recordSnapshot(days.map((d) => (d.id === dayId ? { ...d, activities: reordered } : d)));
-    try {
-      await syncDayOrderToServer(dayId, reordered);
-    } catch {
-      setDays(prevDays);
-      toast.error("Failed to persist activity order.");
-    }
+    if (!day || fromIdx < 0 || toIdx < 0 || toIdx >= day.activities.length) return;
+    const before = day.activities.map((activity) => activity.id);
+    const after = arrayMove(before, fromIdx, toIdx);
+    if (!(await saveDayOrder(dayId, after))) return;
+
+    setUndoStack((previous) => [...previous.slice(-9), { dayId, before, after }]);
+    setRedoStack([]);
   }
 
   async function handleUndo() {
-    if (undoStack.length === 0) return;
-    const previous = undoStack[undoStack.length - 1];
-    setUndoStack((s) => s.slice(0, -1));
-    setRedoStack((r) => [...r, days]);
-    setDays(previous);
-    for (const day of previous) {
-      if (day.activities.length > 0) {
-        await syncDayOrderToServer(day.id, day.activities).catch(() => {});
-      }
-    }
+    const entry = undoStack[undoStack.length - 1];
+    if (!entry || !(await saveDayOrder(entry.dayId, entry.before))) return;
+    setUndoStack((stack) => stack.slice(0, -1));
+    setRedoStack((stack) => [...stack, entry]);
     toast.info("Reverted last reorder change");
   }
 
   async function handleRedo() {
-    if (redoStack.length === 0) return;
-    const next = redoStack[redoStack.length - 1];
-    setRedoStack((r) => r.slice(0, -1));
-    setUndoStack((s) => [...s, days]);
-    setDays(next);
-    for (const day of next) {
-      if (day.activities.length > 0) {
-        await syncDayOrderToServer(day.id, day.activities).catch(() => {});
-      }
-    }
+    const entry = redoStack[redoStack.length - 1];
+    if (!entry || !(await saveDayOrder(entry.dayId, entry.after))) return;
+    setRedoStack((stack) => stack.slice(0, -1));
+    setUndoStack((stack) => [...stack, entry]);
     toast.info("Reapplied reorder change");
   }
 
   async function handleDragEnd(dayId, event) {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-
-    const day = days.find((d) => d.id === dayId);
+    const day = days.find((item) => item.id === dayId);
     if (!day) return;
 
-    const oldIndex = day.activities.findIndex((a) => a.id === active.id);
-    const newIndex = day.activities.findIndex((a) => a.id === over.id);
-    if (oldIndex === -1 || newIndex === -1) return;
-
-    const reordered = arrayMove(day.activities, oldIndex, newIndex).map((a, idx) => ({
-      ...a,
-      sortOrder: idx,
-    }));
-
-    const prevDays = days;
-    recordSnapshot(days.map((d) => (d.id === dayId ? { ...d, activities: reordered } : d)));
-
-    try {
-      await syncDayOrderToServer(dayId, reordered);
-    } catch {
-      setDays(prevDays);
-      toast.error("Failed to persist new order.");
-    }
+    const fromIdx = day.activities.findIndex((item) => item.id === active.id);
+    const toIdx = day.activities.findIndex((item) => item.id === over.id);
+    if (toIdx !== -1) await handleKeyboardReorder(dayId, fromIdx, toIdx);
   }
 
   async function openVersionsDialog() {
     setVersionsOpen(true);
     setLoadingVersions(true);
     try {
-      const res = await fetch(`/api/trips/${trip.id}/versions`);
-      const json = await res.json();
-      setVersions(json?.data?.versions || []);
+      const result = await apiAction(`/api/trips/${trip.id}/versions`);
+      if (result) setVersions(result.data?.versions || []);
+      else setVersionsOpen(false);
     } finally {
       setLoadingVersions(false);
     }
@@ -792,19 +740,18 @@ export function ItineraryWorkspace({
   }
 
   async function handleQuickShare() {
-    const res = await fetch(`/api/trips/${trip.id}/share`, {
+    const result = await apiAction(`/api/trips/${trip.id}/share`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ enabled: true }),
     });
-    const json = await res.json();
-    if (!res.ok) {
-      toast.error(json.error || "Could not create share link.");
-      return;
+    if (!result) return;
+    const url = `${window.location.origin}/share/${result.data.shareToken}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success("Read-only itinerary link copied to clipboard!");
+    } catch {
+      toast.error("Share link created. Open trip settings to copy it.");
     }
-    const url = `${window.location.origin}/share/${json.data.shareToken}`;
-    await navigator.clipboard.writeText(url);
-    toast.success("Read-only itinerary link copied to clipboard!");
   }
 
   const timelinePanel = (

@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
+import { toast } from "sonner";
 import {
   LayoutDashboard,
   Briefcase,
@@ -50,6 +51,14 @@ function getTimeGreeting() {
 
 export function AppShell({ user, unreadNotifications = 0, recentNotifications = [], children }) {
   const pathname = usePathname();
+
+  async function handleSignOut() {
+    try {
+      await signOut({ redirectTo: "/" });
+    } catch {
+      toast.error("Could not sign out. Check your connection and try again.");
+    }
+  }
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -182,7 +191,7 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
           )}
           <button
             type="button"
-            onClick={() => signOut({ callbackUrl: "/" })}
+            onClick={handleSignOut}
             className={cn(
               "flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive",
               collapsed && "justify-center px-2"
@@ -230,7 +239,7 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
                     <Button
                       variant="outline"
                       className="w-full justify-start gap-2 text-destructive"
-                      onClick={() => signOut({ callbackUrl: "/" })}
+                      onClick={handleSignOut}
                     >
                       <LogOut className="h-4 w-4" />
                       Logout
@@ -354,7 +363,7 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
                   )}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
-                    onClick={() => signOut({ callbackUrl: "/" })}
+                    onClick={handleSignOut}
                     className="text-destructive focus:text-destructive"
                   >
                     <LogOut className="h-4 w-4" />

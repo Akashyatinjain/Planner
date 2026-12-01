@@ -8,7 +8,7 @@ export default function GlobalErrorBoundary({ error, reset }) {
       <body className="flex min-h-screen flex-col items-center justify-center bg-slate-50 p-6 text-center text-slate-900">
         <main className="max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
           <h1 className="text-2xl font-bold">Application Error</h1>
-          <p className="text-sm text-slate-600">
+          <p role="alert" className="text-sm text-slate-600">
             TripCraft AI encountered a critical error while rendering the page.
             {error?.digest ? ` (Ref: ${error.digest})` : ""}
           </p>

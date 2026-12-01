@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -44,9 +45,8 @@ export function TripSettingsForm({ trip, role }) {
     if (!canEdit) return;
     setSaving(true);
     try {
-      const res = await fetch(`/api/trips/${trip.id}`, {
+      const result = await apiAction(`/api/trips/${trip.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title,
           summary,
@@ -59,11 +59,7 @@ export function TripSettingsForm({ trip, role }) {
           expectedVersion: trip.version,
         }),
       });
-      const json = await res.json();
-      if (!res.ok) {
-        toast.error(json.error || "Failed to update trip.");
-        return;
-      }
+      if (!result) return;
       toast.success("Trip settings updated.");
       router.refresh();
     } finally {
@@ -74,20 +70,15 @@ export function TripSettingsForm({ trip, role }) {
   async function toggleShare(enabled) {
     setUpdatingShare(true);
     try {
-      const res = await fetch(`/api/trips/${trip.id}/share`, {
+      const result = await apiAction(`/api/trips/${trip.id}/share`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled }),
       });
-      const json = await res.json();
-      if (!res.ok) {
-        toast.error(json.error || "Could not update share link.");
-        return;
-      }
-      setShareEnabled(json.data.shareEnabled);
-      setShareToken(json.data.shareToken || "");
+      if (!result) return;
+      setShareEnabled(result.data.shareEnabled);
+      setShareToken(result.data.shareToken || "");
       toast.success(
-        json.data.shareEnabled ? "Read-only share link enabled." : "Share link revoked."
+        result.data.shareEnabled ? "Read-only share link enabled." : "Share link revoked."
       );
     } finally {
       setUpdatingShare(false);
@@ -98,11 +89,8 @@ export function TripSettingsForm({ trip, role }) {
     if (!window.confirm(`Permanently delete "${trip.title}"?`)) return;
     setDeleting(true);
     try {
-      const res = await fetch(`/api/trips/${trip.id}`, { method: "DELETE" });
-      if (!res.ok) {
-        toast.error("Could not delete trip.");
-        return;
-      }
+      const result = await apiAction(`/api/trips/${trip.id}`, { method: "DELETE" });
+      if (!result) return;
       toast.success("Trip deleted.");
       router.push("/trips");
       router.refresh();
@@ -278,9 +266,13 @@ export function TripSettingsForm({ trip, role }) {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => {
-                  navigator.clipboard.writeText(shareUrl);
-                  toast.success("Share link copied!");
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(shareUrl);
+                    toast.success("Share link copied!");
+                  } catch {
+                    toast.error("Could not copy the link. You can copy it from the field.");
+                  }
                 }}
                 className="shrink-0 gap-1.5"
               >

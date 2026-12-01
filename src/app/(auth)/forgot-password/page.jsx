@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useState } from "react";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
@@ -25,18 +26,13 @@ export default function ForgotPasswordPage() {
   } = useForm({ resolver: zodResolver(schema) });
 
   async function onSubmit(values) {
-    const res = await fetch("/api/auth/forgot-password", {
+    const result = await apiAction("/api/auth/forgot-password", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(values),
     });
-    const data = await res.json();
-    if (!res.ok) {
-      toast.error(data.error || "Unable to send reset email.");
-      return;
-    }
+    if (!result) return;
     setSubmitted(true);
-    toast.success("Password reset instructions sent.");
+    toast.success(result.data.message || "Password reset requested.");
   }
 
   return (

@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -43,22 +44,17 @@ export function RouteOptimizerPanel({ trip, days, canEdit }) {
     else setOptimizing(true);
 
     try {
-      const res = await fetch(`/api/trips/${trip.id}/optimize-route`, {
+      const result = await apiAction(`/api/trips/${trip.id}/optimize-route`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           dayId: selectedDayObj.id,
           mode,
           apply,
         }),
       });
-      const json = await res.json();
-      if (!res.ok) {
-        toast.error(json.error || "Optimization failed.");
-        return;
-      }
+      if (!result) return;
 
-      setPreview(json.data);
+      setPreview(result.data);
       if (apply) {
         toast.success("Optimized route saved to your itinerary!");
         setPreview(null);

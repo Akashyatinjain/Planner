@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { apiRequest } from "@/lib/api-client";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { Heart, Loader2 } from "lucide-react";
@@ -41,19 +42,16 @@ export function WishlistButton({
     setLoading(true);
     try {
       if (saved) {
-        const res = await fetch(`/api/wishlist?destinationId=${encodeURIComponent(destinationId)}`, {
+        await apiRequest(`/api/wishlist?destinationId=${encodeURIComponent(destinationId)}`, {
           method: "DELETE",
         });
-        if (!res.ok) throw new Error("Could not remove from wishlist");
         setSaved(false);
         toast.success("Removed from wishlist");
       } else {
-        const res = await fetch("/api/wishlist", {
+        await apiRequest("/api/wishlist", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ destinationId }),
         });
-        if (!res.ok) throw new Error("Could not save to wishlist");
         setSaved(true);
         toast.success("Added to your wishlist");
       }

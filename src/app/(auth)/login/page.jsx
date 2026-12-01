@@ -25,6 +25,7 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const callbackPath = getAuthCallbackPath(searchParams.get("callbackUrl"));
   const redirectTo = callbackPath || "/dashboard";
+  const signInError = searchParams.get("error");
   const [showPassword, setShowPassword] = useState(false);
   const [oauthLoading, setOauthLoading] = useState(false);
 
@@ -39,26 +40,40 @@ function LoginForm() {
   });
 
   async function onSubmit(values) {
-    const res = await signIn("credentials", {
-      email: values.email,
-      password: values.password,
-      redirect: false,
-      redirectTo,
-    });
+    try {
+      const result = await signIn("credentials", {
+        email: values.email,
+        password: values.password,
+        redirect: false,
+        redirectTo,
+      });
 
-    if (res?.error) {
-      toast.error("Invalid email or password.");
-      return;
+      if (result?.error === "CredentialsSignin") {
+        toast.error("Invalid email or password.");
+        return;
+      }
+      if (!result?.ok || result.error) {
+        toast.error("Could not sign in. Try again shortly.");
+        return;
+      }
+
+      toast.success("Welcome back!");
+      router.push(redirectTo);
+      router.refresh();
+    } catch {
+      toast.error("Could not sign in. Check your connection and try again.");
     }
-
-    toast.success("Welcome back!");
-    router.push(redirectTo);
-    router.refresh();
   }
 
   async function handleGoogleLogin() {
     setOauthLoading(true);
-    await signIn("google", { redirectTo });
+    try {
+      await signIn("google", { redirectTo });
+    } catch {
+      toast.error("Could not start Google sign-in. Check your connection and try again.");
+    } finally {
+      setOauthLoading(false);
+    }
   }
 
   function fillDemoCredentials() {
@@ -74,6 +89,14 @@ function LoginForm() {
           Access your trips, AI itinerary workspace, and shared travel budgets.
         </p>
       </div>
+
+      {signInError && (
+        <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+          {signInError === "OAuthAccountNotLinked"
+            ? "This email already uses another sign-in method. Sign in with your original method."
+            : "Sign-in could not be completed. Try again."}
+        </p>
+      )}
 
       <Button
         type="button"

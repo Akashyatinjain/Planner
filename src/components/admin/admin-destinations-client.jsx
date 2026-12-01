@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Plus, Trash2 } from "lucide-react";
@@ -30,17 +31,12 @@ export function AdminDestinationsClient({ initialDestinations }) {
     e.preventDefault();
     setCreating(true);
     try {
-      const res = await fetch("/api/admin/destinations", {
+      const result = await apiAction("/api/admin/destinations", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
       });
-      const json = await res.json();
-      if (!res.ok) {
-        toast.error(json.error || "Could not create destination.");
-        return;
-      }
-      setDestinations((prev) => [json.data.destination, ...prev]);
+      if (!result) return;
+      setDestinations((prev) => [result.data.destination, ...prev]);
       toast.success("Destination added to catalog.");
     } finally {
       setCreating(false);
@@ -49,10 +45,10 @@ export function AdminDestinationsClient({ initialDestinations }) {
 
   async function handleDelete(id) {
     if (!window.confirm("Remove destination from catalog?")) return;
-    const res = await fetch(`/api/admin/destinations?id=${encodeURIComponent(id)}`, {
+    const result = await apiAction(`/api/admin/destinations?id=${encodeURIComponent(id)}`, {
       method: "DELETE",
     });
-    if (res.ok) {
+    if (result) {
       setDestinations((prev) => prev.filter((d) => d.id !== id));
       toast.success("Destination deleted.");
     }

@@ -5,42 +5,47 @@ import { CloudRain, CloudSun, Droplets, Sunrise, Sunset, Wind } from "lucide-rea
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
+import { apiRequest } from "@/lib/api-client";
 
 export function WeatherWidget({ tripId }) {
   const [weather, setWeather] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState("");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    let active = true;
-    fetch(`/api/trips/${tripId}/weather`)
-      .then((res) => res.json())
-      .then((json) => {
-        if (active) setWeather(json?.data?.weather || null);
+    const controller = new AbortController();
+    setLoading(true);
+    setErrorMessage("");
+    apiRequest(`/api/trips/${tripId}/weather`, { signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setWeather(data?.weather || null);
       })
-      .catch(() => {
-        if (active) setWeather(null);
+      .catch((error) => {
+        if (!controller.signal.aborted) setErrorMessage(error.message);
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
-    return () => {
-      active = false;
-    };
-  }, [tripId]);
+    return () => controller.abort();
+  }, [tripId, attempt]);
 
   if (loading) {
     return <Skeleton className="h-36 w-full rounded-2xl" />;
   }
 
-  if (!weather || !weather.available) {
+  if (errorMessage || !weather?.available) {
     return (
       <Card>
         <CardContent className="flex items-center gap-3 p-4 text-xs text-muted-foreground">
           <CloudSun className="h-5 w-5 text-amber-500 shrink-0" />
-          <span>
-            {weather?.reason ||
-              "Live forecast unavailable. Configure OPENWEATHER_API_KEY in .env for current and 5-day destination forecasts."}
-          </span>
+          <span role="status">{errorMessage || weather?.reason || "Live forecast unavailable."}</span>
+          {errorMessage && (
+            <Button variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>
+              Retry
+            </Button>
+          )}
         </CardContent>
       </Card>
     );

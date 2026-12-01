@@ -25,6 +25,7 @@ export function WizardStepReview({
   activeJob,
   generationError,
   onCancelGeneration,
+  cancellingGeneration,
 }) {
   const currentIdx = Math.max(
     0,
@@ -143,6 +144,7 @@ export function WizardStepReview({
                 size="sm"
                 variant="outline"
                 onClick={onCancelGeneration}
+                disabled={cancellingGeneration}
                 className="gap-1.5"
               >
                 <XCircle className="h-3.5 w-3.5" />
@@ -178,7 +180,7 @@ export function WizardStepReview({
       )}
 
       {generationError && (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-destructive dark:border-red-900 dark:bg-red-950/40">
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-destructive dark:border-red-900 dark:bg-red-950/40">
           {generationError}
         </div>
       )}

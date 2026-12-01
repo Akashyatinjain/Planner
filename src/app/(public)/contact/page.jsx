@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -30,16 +31,11 @@ export default function ContactPage() {
   } = useForm({ resolver: zodResolver(schema) });
 
   async function onSubmit(values) {
-    const res = await fetch("/api/contact", {
+    const result = await apiAction("/api/contact", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(values),
     });
-    const data = await res.json();
-    if (!res.ok) {
-      toast.error(data.error || "Could not send message.");
-      return;
-    }
+    if (!result) return;
     setSent(true);
     reset();
     toast.success("Message sent successfully!");

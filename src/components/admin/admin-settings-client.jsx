@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Save } from "lucide-react";
@@ -25,9 +26,8 @@ export function AdminSettingsClient({ initialSettings }) {
     e.preventDefault();
     setSaving(true);
     try {
-      const res = await fetch("/api/admin/settings", {
+      const result = await apiAction("/api/admin/settings", {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           settings: {
             defaultAiProvider: defaultProvider,
@@ -36,10 +36,7 @@ export function AdminSettingsClient({ initialSettings }) {
           },
         }),
       });
-      if (!res.ok) {
-        toast.error("Failed to save system settings.");
-        return;
-      }
+      if (!result) return;
       toast.success("System settings saved.");
     } finally {
       setSaving(false);

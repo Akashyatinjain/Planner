@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -38,6 +39,8 @@ function RegisterForm() {
   const loginHref = withAuthCallback("/login", callbackPath);
   const [registeredEmail, setRegisteredEmail] = useState(null);
   const [devToken, setDevToken] = useState(null);
+  const [verificationEmailSent, setVerificationEmailSent] = useState(false);
+  const [oauthLoading, setOauthLoading] = useState(false);
 
   const {
     register,
@@ -49,9 +52,8 @@ function RegisterForm() {
   });
 
   async function onSubmit(values) {
-    const res = await fetch("/api/auth/register", {
+    const result = await apiAction("/api/auth/register", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: values.name,
         email: values.email,
@@ -59,18 +61,25 @@ function RegisterForm() {
         callbackUrl: callbackPath || undefined,
       }),
     });
-
-    const data = await res.json();
-    if (!res.ok) {
-      toast.error(data.error || "Registration failed.");
-      return;
-    }
+    if (!result) return;
 
     setRegisteredEmail(values.email);
-    if (data?.data?.devVerificationToken) {
-      setDevToken(data.data.devVerificationToken);
+    setVerificationEmailSent(Boolean(result.data.verificationEmailSent));
+    if (result?.data?.devVerificationToken) {
+      setDevToken(result.data.devVerificationToken);
     }
-    toast.success("Account created! Please check your email to verify your address.");
+    toast.success("Account created.");
+  }
+
+  async function handleGoogleSignUp() {
+    setOauthLoading(true);
+    try {
+      await signIn("google", { redirectTo: callbackPath || "/dashboard" });
+    } catch {
+      toast.error("Could not start Google sign-up. Check your connection and try again.");
+    } finally {
+      setOauthLoading(false);
+    }
   }
 
   if (registeredEmail) {
@@ -81,8 +90,11 @@ function RegisterForm() {
         </div>
         <h1 className="font-display text-2xl font-bold">Verify your email</h1>
         <p className="text-sm text-muted-foreground">
-          We sent a verification link to <strong className="text-foreground">{registeredEmail}</strong>.
-          Confirm your email and sign in to start planning.
+          {verificationEmailSent
+            ? `A verification link was sent to ${registeredEmail}.`
+            : devToken
+              ? "Use the development link below to verify your email."
+              : "Your account was created. The verification email could not be sent."}
         </p>
         {devToken && (
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-left text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
@@ -97,6 +109,11 @@ function RegisterForm() {
         )}
         <div className="flex flex-col gap-2 pt-2">
           <Button onClick={() => router.push(loginHref)}>Continue to Sign In</Button>
+          {!verificationEmailSent && !devToken && (
+            <Button asChild variant="outline">
+              <Link href={withAuthCallback("/verify-email", callbackPath)}>Request a verification link</Link>
+            </Button>
+          )}
         </div>
       </div>
     );
@@ -115,7 +132,8 @@ function RegisterForm() {
         type="button"
         variant="outline"
         className="w-full gap-2"
-        onClick={() => signIn("google", { redirectTo: callbackPath || "/dashboard" })}
+        onClick={handleGoogleSignUp}
+        disabled={oauthLoading || isSubmitting}
       >
         Sign up with Google
       </Button>

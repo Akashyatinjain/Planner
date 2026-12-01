@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { apiRequest } from "@/lib/api-client";
 import {
   BaseRealtime,
   FetchRequest,
@@ -17,18 +18,28 @@ export function useTripRealtime(tripId, currentUser, onEvent) {
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
+    setConnected(false);
+    setOnlineMembers([]);
     if (!tripId || !currentUser?.id) return;
+    const controller = new AbortController();
     let client = null;
     let channel = null;
     let active = true;
 
+    function clearPresence() {
+      if (!active) return;
+      setConnected(false);
+      setOnlineMembers([]);
+    }
+
     async function init() {
       try {
-        const probe = await fetch(`/api/ably/auth?tripId=${encodeURIComponent(tripId)}`);
-        if (!probe.ok) return;
+        const authUrl = `/api/ably/auth?tripId=${encodeURIComponent(tripId)}`;
+        await apiRequest(authUrl, { signal: controller.signal });
+        if (!active) return;
 
         client = new BaseRealtime({
-          authUrl: `/api/ably/auth?tripId=${encodeURIComponent(tripId)}`,
+          authUrl,
           clientId: currentUser.id,
           plugins: {
             WebSocketTransport,
@@ -40,6 +51,9 @@ export function useTripRealtime(tripId, currentUser, onEvent) {
         client.connection.on("connected", () => {
           if (active) setConnected(true);
         });
+        for (const state of ["disconnected", "suspended", "failed", "closed"]) {
+          client.connection.on(state, clearPresence);
+        }
 
         channel = client.channels.get(`trip:${tripId}`);
 
@@ -65,16 +79,17 @@ export function useTripRealtime(tripId, currentUser, onEvent) {
           }
         };
 
-        channel.presence.subscribe(["enter", "leave", "update"], refreshPresence);
+        await channel.presence.subscribe(["enter", "leave", "update"], refreshPresence);
         refreshPresence();
 
-        channel.subscribe((msg) => {
-          if (msg.data?.actorId !== currentUser.id && onEvent) {
+        await channel.subscribe((msg) => {
+          if (active && msg.data?.actorId !== currentUser.id && onEvent) {
             onEvent(msg.name, msg.data);
           }
         });
       } catch {
-        // Real-time optional fallback
+        clearPresence();
+        client?.close();
       }
     }
 
@@ -82,6 +97,7 @@ export function useTripRealtime(tripId, currentUser, onEvent) {
 
     return () => {
       active = false;
+      controller.abort();
       try {
         if (channel) channel.presence.leave().catch(() => {});
         if (client) client.close();

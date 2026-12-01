@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -35,6 +36,7 @@ export function ProfileForm({ initialUser }) {
   async function handleAvatarUpload(e) {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = "";
 
     setUploading(true);
     try {
@@ -42,16 +44,12 @@ export function ProfileForm({ initialUser }) {
       formData.append("file", file);
       formData.append("folder", "avatars");
 
-      const res = await fetch("/api/upload", {
+      const result = await apiAction("/api/upload", {
         method: "POST",
         body: formData,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error || "Upload failed");
-        return;
-      }
-      setImage(data.data.url);
+      if (!result) return;
+      setImage(result.data.url);
       toast.success("Avatar uploaded! Click Save Changes to update your profile.");
     } catch {
       toast.error("Failed to upload avatar.");
@@ -64,9 +62,8 @@ export function ProfileForm({ initialUser }) {
     e.preventDefault();
     setSaving(true);
     try {
-      const res = await fetch("/api/user/profile", {
+      const result = await apiAction("/api/user/profile", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name,
           bio: bio || null,
@@ -75,13 +72,13 @@ export function ProfileForm({ initialUser }) {
           travelInterests: interests,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error || "Could not update profile.");
-        return;
+      if (!result) return;
+      try {
+        await update({ name, image: image || null });
+        toast.success("Profile updated!");
+      } catch {
+        toast.warning("Profile saved. Reload the page to update your session.");
       }
-      await update({ name, image: image || null });
-      toast.success("Profile updated!");
       router.refresh();
     } finally {
       setSaving(false);

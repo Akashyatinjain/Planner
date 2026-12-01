@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useState } from "react";
 import { signOut, useSession } from "next-auth/react";
 import { toast } from "sonner";
@@ -67,9 +68,8 @@ export function SettingsClient({ initialUser }) {
     e.preventDefault();
     setSavingPrefs(true);
     try {
-      const res = await fetch("/api/user/profile", {
+      const result = await apiAction("/api/user/profile", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           preferredCurrency,
           preferredLanguage,
@@ -80,13 +80,13 @@ export function SettingsClient({ initialUser }) {
           notificationPrefs,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error || "Could not save preferences.");
-        return;
+      if (!result) return;
+      try {
+        await update({ preferredCurrency });
+        toast.success("Preferences updated.");
+      } catch {
+        toast.warning("Preferences saved. Reload the page to update your session.");
       }
-      await update({ preferredCurrency });
-      toast.success("Preferences updated.");
     } finally {
       setSavingPrefs(false);
     }
@@ -96,16 +96,11 @@ export function SettingsClient({ initialUser }) {
     e.preventDefault();
     setSavingPassword(true);
     try {
-      const res = await fetch("/api/user/change-password", {
+      const result = await apiAction("/api/user/change-password", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ currentPassword, newPassword }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error || "Password update failed.");
-        return;
-      }
+      if (!result) return;
       setCurrentPassword("");
       setNewPassword("");
       toast.success("Password changed successfully.");
@@ -121,18 +116,17 @@ export function SettingsClient({ initialUser }) {
     }
     setDeleting(true);
     try {
-      const res = await fetch("/api/user/profile", {
+      const result = await apiAction("/api/user/profile", {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ confirmation: "DELETE" }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error || "Deletion failed.");
-        return;
-      }
+      if (!result) return;
       toast.success("Your account has been deleted.");
-      await signOut({ callbackUrl: "/" });
+      try {
+        await signOut({ redirectTo: "/" });
+      } catch {
+        window.location.assign("/");
+      }
     } finally {
       setDeleting(false);
     }

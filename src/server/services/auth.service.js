@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
-import { BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
+import { BadRequestError, ConflictError, NotFoundError, ServiceUnavailableError } from "@/lib/errors";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { recordAuditLog } from "@/lib/audit";
 import { getAuthCallbackPath } from "@/lib/auth-callback";
 import { sendPasswordResetEmail, sendVerificationEmail } from "@/lib/email";
@@ -9,6 +10,7 @@ import {
   forgotPasswordSchema,
   registerSchema,
   resetPasswordSchema,
+  resendVerificationSchema,
   verifyEmailSchema,
 } from "@/schemas/auth.schema";
 
@@ -84,6 +86,7 @@ export const authService = {
       message: isDevPreview
         ? "Account created cleanly. Use the development verification link to verify your email."
         : "Account created cleanly. Check your email inbox to verify your address.",
+      verificationEmailSent: Boolean(emailRes?.ok && !isDevPreview),
       ...(isDevPreview ? { devVerificationToken: rawToken } : {}),
     };
   },
@@ -132,8 +135,39 @@ export const authService = {
     return { verified: true, email: user.email };
   },
 
+  async resendVerification(rawInput) {
+    const input = resendVerificationSchema.parse(rawInput);
+    if (process.env.NODE_ENV === "production" && !process.env.RESEND_API_KEY) {
+      throw new ServiceUnavailableError("Verification email is temporarily unavailable.");
+    }
+
+    const email = input.email.toLowerCase();
+    await enforceRateLimit(`verify-email:resend:${hashToken(email)}`, 3, 900);
+    const user = await prisma.user.findUnique({
+      where: { email },
+      select: { name: true, emailVerified: true, isDisabled: true, deletedAt: true },
+    });
+
+    if (user && !user.emailVerified && !user.isDisabled && !user.deletedAt) {
+      const { rawToken, tokenHash } = generateSecureToken(32);
+      await prisma.verificationToken.create({
+        data: {
+          identifier: email,
+          token: tokenHash,
+          expires: new Date(Date.now() + 86_400_000),
+        },
+      });
+      await sendVerificationEmail(email, user.name, rawToken, getAuthCallbackPath(input.callbackUrl));
+    }
+
+    return { message: "If this account needs verification, a new link will be sent." };
+  },
+
   async requestPasswordReset(rawInput) {
     const input = forgotPasswordSchema.parse(rawInput);
+    if (process.env.NODE_ENV === "production" && !process.env.RESEND_API_KEY) {
+      throw new ServiceUnavailableError("Password reset email is temporarily unavailable.");
+    }
     const email = input.email.toLowerCase();
 
     const user = await prisma.user.findUnique({

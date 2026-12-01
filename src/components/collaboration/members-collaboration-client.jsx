@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -88,20 +89,15 @@ export function MembersCollaborationClient({
     e.preventDefault();
     setInviting(true);
     try {
-      const res = await fetch(`/api/trips/${trip.id}/invitations`, {
+      const result = await apiAction(`/api/trips/${trip.id}/invitations`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email: inviteEmail.trim() || null,
           role: inviteRole,
         }),
       });
-      const json = await res.json();
-      if (!res.ok) {
-        toast.error(json.error || "Could not create invitation.");
-        return;
-      }
-      const { invitation, inviteUrl, emailSent } = json.data;
+      if (!result) return;
+      const { invitation, inviteUrl, emailSent } = result.data;
       setInvitations((prev) => [{ ...invitation, inviteUrl }, ...prev]);
       setInviteEmail("");
       if (invitation.email && !emailSent) {
@@ -124,13 +120,10 @@ export function MembersCollaborationClient({
   }
 
   async function revokeInvite(inviteId) {
-    const res = await fetch(`/api/trips/${trip.id}/invitations?inviteId=${inviteId}`, {
+    const result = await apiAction(`/api/trips/${trip.id}/invitations?inviteId=${inviteId}`, {
       method: "DELETE",
     });
-    if (!res.ok) {
-      toast.error("Could not revoke invitation.");
-      return;
-    }
+    if (!result) return;
     setInvitations((prev) =>
       prev.map((inv) => (inv.id === inviteId ? { ...inv, status: "REVOKED" } : inv))
     );
@@ -145,29 +138,21 @@ export function MembersCollaborationClient({
       return;
     }
 
-    const res = await fetch(`/api/trips/${trip.id}/members/${memberId}`, {
+    const result = await apiAction(`/api/trips/${trip.id}/members/${memberId}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ role: newRole }),
     });
-    const json = await res.json();
-    if (!res.ok) {
-      toast.error(json.error || "Failed to update role.");
-      return;
-    }
+    if (!result) return;
     toast.success(newRole === "OWNER" ? "Ownership transferred." : "Member role updated.");
     router.refresh();
   }
 
   async function removeMember(memberId, name) {
     if (!window.confirm(`Remove ${name} from this trip?`)) return;
-    const res = await fetch(`/api/trips/${trip.id}/members/${memberId}`, {
+    const result = await apiAction(`/api/trips/${trip.id}/members/${memberId}`, {
       method: "DELETE",
     });
-    if (!res.ok) {
-      toast.error("Could not remove member.");
-      return;
-    }
+    if (!result) return;
     setMembers((prev) => prev.filter((m) => m.id !== memberId));
     toast.success("Member removed.");
   }
@@ -177,20 +162,15 @@ export function MembersCollaborationClient({
     if (!commentText.trim()) return;
     setPostingComment(true);
     try {
-      const res = await fetch(`/api/trips/${trip.id}/comments`, {
+      const result = await apiAction(`/api/trips/${trip.id}/comments`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           content: commentText,
           activityId: commentActivityId === "TRIP" ? null : commentActivityId,
         }),
       });
-      const json = await res.json();
-      if (!res.ok) {
-        toast.error(json.error || "Could not post comment.");
-        return;
-      }
-      setComments((prev) => [json.data.comment, ...prev]);
+      if (!result) return;
+      setComments((prev) => [result.data.comment, ...prev]);
       setCommentText("");
     } finally {
       setPostingComment(false);
@@ -198,55 +178,50 @@ export function MembersCollaborationClient({
   }
 
   async function castVote(targetId, value) {
-    const res = await fetch(`/api/trips/${trip.id}/votes`, {
+    const result = await apiAction(`/api/trips/${trip.id}/votes`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ targetType: "ACTIVITY", targetId, value }),
     });
-    const json = await res.json();
-    if (res.ok) {
-      setVotes(json.data.votes);
+    if (result) {
+      setVotes(result.data.votes);
     }
   }
 
   async function addPackingItem(e) {
     e.preventDefault();
     if (!packingText.trim()) return;
-    const res = await fetch(`/api/trips/${trip.id}/packing`, {
+    const result = await apiAction(`/api/trips/${trip.id}/packing`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ label: packingText.trim() }),
     });
-    const json = await res.json();
-    if (res.ok) {
-      setPacking((prev) => [...prev, json.data.item]);
+    if (result) {
+      setPacking((prev) => [...prev, result.data.item]);
       setPackingText("");
     }
   }
 
   async function togglePacking(item) {
     const nextPacked = !item.isPacked;
-    setPacking((prev) =>
-      prev.map((p) => (p.id === item.id ? { ...p, isPacked: nextPacked } : p))
-    );
-    await fetch(`/api/trips/${trip.id}/packing`, {
+    const result = await apiAction(`/api/trips/${trip.id}/packing`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: item.id, isPacked: nextPacked }),
     });
+    if (result) {
+      setPacking((prev) =>
+        prev.map((p) => (p.id === item.id ? { ...p, isPacked: nextPacked } : p))
+      );
+    }
   }
 
   async function addNote(e) {
     e.preventDefault();
     if (!noteTitle.trim() || !noteContent.trim()) return;
-    const res = await fetch(`/api/trips/${trip.id}/notes`, {
+    const result = await apiAction(`/api/trips/${trip.id}/notes`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title: noteTitle, content: noteContent }),
     });
-    const json = await res.json();
-    if (res.ok) {
-      setNotes((prev) => [json.data.note, ...prev]);
+    if (result) {
+      setNotes((prev) => [result.data.note, ...prev]);
       setNoteTitle("");
       setNoteContent("");
       toast.success("Shared note posted!");

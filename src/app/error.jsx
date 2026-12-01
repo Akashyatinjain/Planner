@@ -16,9 +16,10 @@ export default function GlobalError({ error, reset }) {
         <AlertTriangle className="h-7 w-7" />
       </div>
       <h1 className="font-display text-2xl font-bold">Something went wrong</h1>
-      <p className="mt-2 max-w-md text-sm text-muted-foreground">
+      <p role="alert" className="mt-2 max-w-md text-sm text-muted-foreground">
         An unexpected error occurred while loading this page. You can retry the action or return
         home.
+        {error?.digest && <span className="mt-2 block">Reference {error.digest}</span>}
       </p>
       <div className="mt-6 flex items-center gap-3">
         <Button onClick={() => reset()} className="gap-2">

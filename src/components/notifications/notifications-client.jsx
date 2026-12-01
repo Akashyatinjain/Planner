@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -15,12 +16,11 @@ export function NotificationsClient({ initialNotifications }) {
   const [notifications, setNotifications] = useState(initialNotifications);
 
   async function markAllRead() {
-    const res = await fetch("/api/notifications", {
+    const result = await apiAction("/api/notifications", {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ markAll: true }),
     });
-    if (res.ok) {
+    if (result) {
       setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
       toast.success("All notifications marked as read.");
       router.refresh();
@@ -28,12 +28,11 @@ export function NotificationsClient({ initialNotifications }) {
   }
 
   async function markOneRead(id) {
-    const res = await fetch("/api/notifications", {
+    const result = await apiAction("/api/notifications", {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id }),
     });
-    if (res.ok) {
+    if (result) {
       setNotifications((prev) =>
         prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
       );

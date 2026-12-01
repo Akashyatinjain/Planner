@@ -17,6 +17,10 @@ export const forgotPasswordSchema = z.object({
   email: z.string().trim().email("Valid email address required").max(254),
 });
 
+export const resendVerificationSchema = forgotPasswordSchema.extend({
+  callbackUrl: z.string().max(2048).nullish(),
+});
+
 export const resetPasswordSchema = z.object({
   token: z.string().trim().min(16, "Invalid reset token").max(256),
   password: z.string().min(8, "Password must be at least 8 characters").max(100),

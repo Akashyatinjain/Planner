@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
@@ -25,10 +26,10 @@ export function WishlistClient({ initialItems }) {
   );
 
   async function removeItem(destinationId) {
-    const res = await fetch(`/api/wishlist?destinationId=${encodeURIComponent(destinationId)}`, {
+    const result = await apiAction(`/api/wishlist?destinationId=${encodeURIComponent(destinationId)}`, {
       method: "DELETE",
     });
-    if (res.ok) {
+    if (result) {
       setItems((prev) => prev.filter((i) => i.destinationId !== destinationId));
       toast.success("Removed from wishlist.");
     }

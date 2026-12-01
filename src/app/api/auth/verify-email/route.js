@@ -8,7 +8,9 @@ export async function POST(request) {
     verifyOriginCsrf(request);
     await enforceRateLimit(`verify-email:${getClientIp(request)}`, 20, 300);
     const body = await readJson(request);
-    const result = await authService.verifyEmail(body);
+    const result = body?.resend === true
+      ? await authService.resendVerification(body)
+      : await authService.verifyEmail(body);
     return apiSuccess(result);
   } catch (error) {
     return handleApiError(error);

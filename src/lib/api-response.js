@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
+import { resolveRequestId } from "@/lib/response";
+import { logger } from "@/server/monitoring/logger";
 
 export function apiSuccess(data, status = 200, headers = {}) {
   return NextResponse.json({ ok: true, data }, { status, headers });
@@ -28,6 +30,12 @@ export async function readJson(request, { optional = false } = {}) {
   }
 }
 
+function databaseFailure(error, dbCode, message) {
+  const requestId = resolveRequestId();
+  logger.error("Database request failed", { requestId, dbCode, error });
+  return apiError(message, 503, null, { "X-Request-Id": requestId });
+}
+
 export function handleApiError(error) {
   if (error instanceof ZodError) {
     return apiError("Validation failed", 422, error.flatten().fieldErrors);
@@ -43,12 +51,10 @@ export function handleApiError(error) {
   }
   const dbCode = error?.errorCode || error?.code;
   if (dbCode === "P2021" || dbCode === "P2022") {
-    console.error("[DATABASE_SCHEMA]", dbCode);
-    return apiError("The database schema needs to be initialized or updated.", 503);
+    return databaseFailure(error, dbCode, "The database schema needs to be initialized or updated.");
   }
-  if (["P1000", "P1001", "P1002", "P1003", "P1010", "P1011", "P1012", "P1013", "P1017", "P2024"].includes(dbCode)) {
-    console.error("[DATABASE_UNAVAILABLE]", dbCode);
-    return apiError("The database is currently unavailable.", 503);
+  if (["P1000", "P1001", "P1002", "P1003", "P1010", "P1011", "P1012", "P1013", "P1017", "P2024", "P2028"].includes(dbCode)) {
+    return databaseFailure(error, dbCode, "The database is temporarily unavailable. Try again shortly.");
   }
   if (error?.statusCode && error?.message) {
     const headers = error.retryAfterSeconds
@@ -61,6 +67,9 @@ export function handleApiError(error) {
       headers
     );
   }
-  console.error("[API_ERROR]", error);
-  return apiError("An unexpected server error occurred.", 500);
+  const requestId = resolveRequestId();
+  logger.error("Unhandled legacy API exception", { requestId, error });
+  return apiError("An unexpected server error occurred. Try again shortly.", 500, null, {
+    "X-Request-Id": requestId,
+  });
 }

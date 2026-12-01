@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useState, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -44,16 +45,11 @@ function ResetPasswordForm() {
       return;
     }
 
-    const res = await fetch("/api/auth/reset-password", {
+    const result = await apiAction("/api/auth/reset-password", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token, password: values.password }),
     });
-    const data = await res.json();
-    if (!res.ok) {
-      toast.error(data.error || "Unable to reset password.");
-      return;
-    }
+    if (!result) return;
 
     setDone(true);
     toast.success("Password updated!");

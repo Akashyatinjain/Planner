@@ -1,5 +1,6 @@
 "use client";
 
+import { apiAction } from "@/lib/api-action";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Download, FileText, FolderOpen, Loader2, Trash2, Upload } from "lucide-react";
@@ -26,6 +27,7 @@ export function DocumentsClient({ tripId, initialDocuments, canEdit }) {
   async function handleFileUpload(e) {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = "";
 
     setUploading(true);
     try {
@@ -33,32 +35,23 @@ export function DocumentsClient({ tripId, initialDocuments, canEdit }) {
       formData.append("file", file);
       formData.append("folder", `documents/${tripId}`);
 
-      const uploadRes = await fetch("/api/upload", { method: "POST", body: formData });
-      const uploadJson = await uploadRes.json();
-      if (!uploadRes.ok) {
-        toast.error(uploadJson.error || "Upload failed");
-        return;
-      }
+      const uploadResult = await apiAction("/api/upload", { method: "POST", body: formData });
+      if (!uploadResult) return;
 
-      const saveRes = await fetch(`/api/trips/${tripId}/documents`, {
+      const saveResult = await apiAction(`/api/trips/${tripId}/documents`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: title.trim() || file.name,
           category,
-          fileUrl: uploadJson.data.url,
+          fileUrl: uploadResult.data.url,
           fileType: file.type || "application/octet-stream",
           fileSizeBytes: file.size,
-          publicId: uploadJson.data.publicId,
+          publicId: uploadResult.data.publicId,
         }),
       });
-      const saveJson = await saveRes.json();
-      if (!saveRes.ok) {
-        toast.error(saveJson.error || "Could not save document record.");
-        return;
-      }
+      if (!saveResult) return;
 
-      setDocuments((prev) => [saveJson.data.document, ...prev]);
+      setDocuments((prev) => [saveResult.data.document, ...prev]);
       setTitle("");
       toast.success("Document uploaded!");
     } finally {
@@ -68,14 +61,12 @@ export function DocumentsClient({ tripId, initialDocuments, canEdit }) {
 
   async function deleteDoc(docId) {
     if (!window.confirm("Delete this document permanently?")) return;
-    const res = await fetch(`/api/trips/${tripId}/documents/${docId}`, {
+    const result = await apiAction(`/api/trips/${tripId}/documents/${docId}`, {
       method: "DELETE",
     });
-    if (res.ok) {
+    if (result) {
       setDocuments((prev) => prev.filter((d) => d.id !== docId));
       toast.success("Document deleted.");
-    } else {
-      toast.error("Failed to delete document.");
     }
   }
 

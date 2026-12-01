@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, Suspense } from "react";
+import { useEffect, useRef, useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { CheckCircle2, Loader2, XCircle } from "lucide-react";
@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { getAuthCallbackPath, withAuthCallback } from "@/lib/auth-callback";
+import { apiRequest } from "@/lib/api-client";
+import { apiAction } from "@/lib/api-action";
 
 function VerifyEmailContent() {
   const searchParams = useSearchParams();
@@ -17,32 +19,33 @@ function VerifyEmailContent() {
   const [message, setMessage] = useState("");
   const [resendEmail, setResendEmail] = useState("");
   const [resending, setResending] = useState(false);
+  const verification = useRef(null);
 
   useEffect(() => {
     if (!token) return;
     let active = true;
 
-    fetch("/api/auth/verify-email", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token }),
-    })
-      .then(async (res) => {
-        const data = await res.json();
+    setStatus("verifying");
+    if (verification.current?.token !== token) {
+      verification.current = {
+        token,
+        request: apiRequest("/api/auth/verify-email", {
+          method: "POST",
+          body: JSON.stringify({ token }),
+        }),
+      };
+    }
+
+    verification.current.request
+      .then(({ data }) => {
         if (!active) return;
-        if (res.ok) {
-          setStatus("success");
-          setMessage(data?.data?.message || "Email verified!");
-        } else {
-          setStatus("error");
-          setMessage(data?.error || "Verification link is invalid or expired.");
-        }
+        setStatus("success");
+        setMessage(data?.message || "Email verified!");
       })
-      .catch(() => {
-        if (active) {
-          setStatus("error");
-          setMessage("Network error while verifying email.");
-        }
+      .catch((error) => {
+        if (!active) return;
+        setStatus("error");
+        setMessage(error.message || "Verification link is invalid or expired.");
       });
 
     return () => {
@@ -55,17 +58,11 @@ function VerifyEmailContent() {
     if (!resendEmail) return;
     setResending(true);
     try {
-      const res = await fetch("/api/auth/verify-email", {
+      const result = await apiAction("/api/auth/verify-email", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ resend: true, email: resendEmail }),
+        body: JSON.stringify({ resend: true, email: resendEmail, callbackUrl: callbackPath }),
       });
-      const data = await res.json();
-      if (res.ok) {
-        toast.success(data?.data?.message || "Verification email sent.");
-      } else {
-        toast.error(data?.error || "Failed to resend.");
-      }
+      if (result) toast.success(result.data.message);
     } finally {
       setResending(false);
     }
