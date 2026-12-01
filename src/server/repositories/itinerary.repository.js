@@ -103,7 +103,9 @@ export const itineraryRepository = {
         versionNumber: (latest?.versionNumber || 0) + 1,
         label,
         createdById,
-        snapshot: days,
+        snapshot: JSON.parse(JSON.stringify(days, (_key, value) =>
+          typeof value === "bigint" ? value.toString() : value
+        )),
       },
     });
   },

@@ -2,6 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { TripWorkspaceNav } from "@/components/trips/trip-workspace-nav";
+import { DestinationThemeProvider } from "@/components/heritage/destination-theme-provider";
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +31,7 @@ export default async function TripWorkspaceLayout({ children, params }) {
   if (!role) redirect("/trips");
 
   return (
-    <div>
+    <DestinationThemeProvider destination={trip.destinationName}>
       <TripWorkspaceNav
         trip={{
           id: trip.id,
@@ -45,6 +46,6 @@ export default async function TripWorkspaceLayout({ children, params }) {
         role={role}
       />
       {children}
-    </div>
+    </DestinationThemeProvider>
   );
 }

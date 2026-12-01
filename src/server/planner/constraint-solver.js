@@ -13,10 +13,15 @@ export function validateAndRepairItinerary({
   candidates,
   stays,
   transport,
+  unchangedDays = [],
 }) {
-  let currentDays = JSON.parse(JSON.stringify(days));
-  let budgetSummary = calculateDeterministicTripBudget({ trip, days: currentDays, stays, transport });
-  let report = validateGeneratedItinerary({ trip, days: currentDays, candidates, budgetSummary });
+  const currentDays = days.map((day) => ({ ...day, activities: day.activities.map((activity) => ({ ...activity })) }));
+  const priceTrip = () => calculateDeterministicTripBudget({ trip, days: [...currentDays, ...unchangedDays], stays, transport });
+  const validateTrip = (budgetSummary) => validateGeneratedItinerary({
+    trip, days: currentDays, candidates, budgetSummary, unchangedDays,
+  });
+  let budgetSummary = priceTrip();
+  let report = validateTrip(budgetSummary);
 
   for (let pass = 0; pass < 3 && !report.valid; pass++) {
     let changed = false;
@@ -66,8 +71,8 @@ export function validateAndRepairItinerary({
 
     if (!changed) break;
 
-    budgetSummary = calculateDeterministicTripBudget({ trip, days: currentDays, stays, transport });
-    report = validateGeneratedItinerary({ trip, days: currentDays, candidates, budgetSummary });
+    budgetSummary = priceTrip();
+    report = validateTrip(budgetSummary);
   }
 
   const alternatives = [];

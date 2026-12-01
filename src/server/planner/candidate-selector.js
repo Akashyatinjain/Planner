@@ -1,5 +1,19 @@
 import { haversineDistanceKm } from "@/lib/recommendations";
 
+export function matchesPlaceName(candidate, phrase) {
+  const normalized = String(phrase || "")
+    .trim()
+    .toLowerCase();
+  return (
+    Boolean(normalized) &&
+    [candidate.name || candidate.title, ...(candidate.aliases || [])].some((name) =>
+      String(name || "")
+        .toLowerCase()
+        .includes(normalized)
+    )
+  );
+}
+
 /**
  * Phases C & D: Deterministic candidate deduplication, interest/dietary/accessibility
  * scoring, and spatial clustering into day-wise geographic buckets.
@@ -9,12 +23,17 @@ export function selectAndClusterCandidates({
   trip,
   daysCount,
   maxPerDay = 5,
+  excludedActivities = [],
+  targetDayNumber = null,
+  lockedStopCounts = new Map(),
 }) {
   const avoidTokens = (trip.placesToAvoid || []).map((x) => x.toLowerCase().trim()).filter(Boolean);
   const mustVisitTokens = (trip.mustVisit || []).map((x) => x.toLowerCase().trim()).filter(Boolean);
   const interests = (trip.interests || []).map((x) => x.toLowerCase().trim());
   const dietary = (trip.dietaryPrefs || []).map((x) => x.toLowerCase().trim());
-  const needsAccessible = Boolean(trip.accessibilityNeeds && trip.accessibilityNeeds.trim().length > 2);
+  const needsAccessible = Boolean(
+    trip.accessibilityNeeds && trip.accessibilityNeeds.trim().length > 2
+  );
 
   // 1. Deduplicate by externalPlaceId or close proximity (<120m with similar name)
   const deduped = [];
@@ -23,7 +42,17 @@ export function selectAndClusterCandidates({
     if (!nameLower) continue;
 
     // Filter user-excluded places
-    if (avoidTokens.some((tok) => nameLower.includes(tok))) continue;
+    if (avoidTokens.some((tok) => matchesPlaceName(cand, tok))) continue;
+    if (
+      excludedActivities.some(
+        (act) =>
+          (cand.externalPlaceId && cand.externalPlaceId === act.placeId) ||
+          [nameLower, ...(cand.aliases || []).map((alias) => alias.toLowerCase())].includes(
+            String(act.title || "").toLowerCase()
+          )
+      )
+    )
+      continue;
 
     // Filter non-veg / bar spots if strict Jain or Vegetarian requested
     const isFoodSpot = /restaurant|cafe|food|bar|pub|dining/i.test(
@@ -56,11 +85,12 @@ export function selectAndClusterCandidates({
   }
 
   // 2. Score each candidate deterministically
-  const scored = deduped.map((cand) => {
-    const haystack = `${cand.name} ${cand.category || ""} ${(cand.categories || []).join(" ")}`.toLowerCase();
+  const scored = deduped.map((cand, originalOrder) => {
+    const haystack =
+      `${cand.name} ${cand.category || ""} ${(cand.categories || []).join(" ")}`.toLowerCase();
     let score = 0;
 
-    const isMustVisit = mustVisitTokens.some((tok) => haystack.includes(tok));
+    const isMustVisit = mustVisitTokens.some((tok) => matchesPlaceName(cand, tok));
     if (isMustVisit) score += 1000;
 
     for (const interest of interests) {
@@ -74,59 +104,100 @@ export function selectAndClusterCandidates({
     if (cand.openingHoursText || cand.openingHoursJson) score += 10;
     if (typeof cand.rating === "number") score += cand.rating * 5;
     if (needsAccessible && cand.accessibilitySummary) score += 25;
+    if (cand.district) score += 70;
 
     return {
       ...cand,
       isMustVisit,
       selectionScore: score,
+      originalOrder,
     };
   });
 
   scored.sort((a, b) => b.selectionScore - a.selectionScore);
 
-  const desiredTotal = Math.max(daysCount * 2, Math.min(scored.length, daysCount * maxPerDay));
-  const selected = scored.slice(0, desiredTotal);
-
-  // Track any user must-visit requests that matched zero verified candidates
-  const unmatchedMustVisits = (trip.mustVisit || []).filter((req) => {
-    const tok = req.toLowerCase().trim();
-    return !selected.some((c) => c.name.toLowerCase().includes(tok));
-  });
-
-  // 3. Spatial clustering into `daysCount` balanced geographic buckets
   const buckets = Array.from({ length: daysCount }, (_, i) => ({
     dayNumber: i + 1,
     places: [],
-  }));
+  })).filter((bucket) => !targetDayNumber || bucket.dayNumber === targetDayNumber);
+  const capacity = (bucket) =>
+    Math.max(0, maxPerDay - (lockedStopCounts.get(bucket.dayNumber) || 0));
 
-  if (selected.length === 0) {
-    return { selected, buckets, unmatchedMustVisits };
+  const assigned = new Set();
+  for (const bucket of buckets) {
+    const guideStops = scored
+      .filter((stop) => stop.district === bucket.dayNumber)
+      .sort(
+        (a, b) => Number(b.isMustVisit) - Number(a.isMustVisit) || a.originalOrder - b.originalOrder
+      );
+    const guideSelection = guideStops.slice(0, capacity(bucket));
+    bucket.places.push(...guideSelection);
+    if (guideSelection.length) {
+      bucket.title = guideSelection[0].dayTitle;
+      bucket.description = guideSelection[0].dayDescription;
+    }
+    for (const stop of guideSelection) assigned.add(stop);
   }
 
-  // Sort geocoded selected items by polar angle / latitude around destination centroid
-  const centerLat =
-    trip.destinationLat ??
-    selected.find((s) => s.latitude != null)?.latitude ??
-    0;
-  const centerLng =
-    trip.destinationLng ??
-    selected.find((s) => s.longitude != null)?.longitude ??
-    0;
-
-  const sortedSpatial = [...selected].sort((a, b) => {
-    if (a.latitude == null || b.latitude == null) return 0;
-    const angleA = Math.atan2(a.latitude - centerLat, a.longitude - centerLng);
-    const angleB = Math.atan2(b.latitude - centerLat, b.longitude - centerLng);
-    return angleA - angleB;
-  });
-
-  // Distribute contiguous spatial slices evenly across days (keeps nearby stops together!)
-  const chunkSize = Math.ceil(sortedSpatial.length / daysCount);
-  for (let i = 0; i < sortedSpatial.length; i++) {
-    const dayIdx = Math.min(daysCount - 1, Math.floor(i / Math.max(1, chunkSize)));
-    buckets[dayIdx].places.push(sortedSpatial[i]);
+  const nearby = (a, b) =>
+    haversineDistanceKm(a?.latitude, a?.longitude, b?.latitude, b?.longitude) ?? Infinity;
+  for (const stop of scored.filter(
+    (candidate) => candidate.isMustVisit && !assigned.has(candidate)
+  )) {
+    const bucket = [...buckets]
+      .sort(
+        (a, b) =>
+          nearby(stop, a.places[0]) - nearby(stop, b.places[0]) || a.places.length - b.places.length
+      )
+      .find(
+        (day) =>
+          day.places.length < capacity(day) ||
+          day.places.some((candidate) => !candidate.isMustVisit)
+      );
+    if (!bucket) break;
+    if (bucket.places.length >= capacity(bucket)) {
+      const idx = bucket.places.findLastIndex((candidate) => !candidate.isMustVisit);
+      assigned.delete(bucket.places[idx]);
+      bucket.places.splice(idx, 1);
+    }
+    bucket.places.push(stop);
+    assigned.add(stop);
   }
 
+  const lastGuideDay = Math.max(0, ...scored.map((stop) => stop.district || 0));
+  const pool = scored.filter(
+    (stop) =>
+      !assigned.has(stop) &&
+      (!stop.district ||
+        stop.district > daysCount ||
+        daysCount > lastGuideDay ||
+        (targetDayNumber && stop.district !== targetDayNumber))
+  );
+  const total = Math.min(
+    buckets.reduce((sum, bucket) => sum + capacity(bucket), 0),
+    assigned.size + pool.length
+  );
+  const baseCount = Math.floor(total / buckets.length);
+  const extraDays = total % buckets.length;
+  for (const [index, bucket] of buckets.entries()) {
+    const targetCount = Math.min(capacity(bucket), baseCount + (index < extraDays ? 1 : 0));
+    while (bucket.places.length < targetCount && pool.length) {
+      const anchor = bucket.places[0];
+      if (anchor)
+        pool.sort(
+          (a, b) => nearby(a, anchor) - nearby(b, anchor) || b.selectionScore - a.selectionScore
+        );
+      bucket.places.push(pool.shift());
+    }
+    bucket.places.sort((a, b) => (a.visitWindowStart ?? 13 * 60) - (b.visitWindowStart ?? 13 * 60));
+  }
+
+  const selected = buckets.flatMap((bucket) => bucket.places);
+  const unmatchedMustVisits = (trip.mustVisit || []).filter(
+    (req) =>
+      !selected.some((candidate) => matchesPlaceName(candidate, req)) &&
+      !excludedActivities.some((activity) => matchesPlaceName(activity, req))
+  );
   return {
     selected,
     buckets,

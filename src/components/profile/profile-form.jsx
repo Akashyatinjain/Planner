@@ -178,7 +178,7 @@ export function ProfileForm({ initialUser }) {
                     className={cn(
                       "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
                       selected
-                        ? "border-primary bg-primary text-white"
+                        ? "border-primary bg-primary text-primary-foreground"
                         : "border-border bg-background text-muted-foreground hover:text-foreground"
                     )}
                   >

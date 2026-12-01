@@ -31,43 +31,45 @@ export function CountdownCard({ trip }) {
 
   if (!trip) {
     return (
-      <div className="rounded-2xl border border-border bg-card p-6 space-y-3">
+      <div className="journey-ticket space-y-3 rounded-xl border border-border bg-card p-6 shadow-soft">
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-primary">
           <Clock className="h-4 w-4" />
-          Trip Countdown
+          Departure Ticket
         </div>
-        <h3 className="font-display text-lg font-semibold">No upcoming trips scheduled</h3>
+        <h3 className="font-editorial text-xl font-bold">No upcoming departures</h3>
         <p className="text-sm text-muted-foreground">
-          Create a trip in the wizard to start your departure countdown.
+          Sketch your next route in the planner to start your journey countdown.
         </p>
         <Button asChild size="sm">
-          <Link href="/trips/new">Plan a Trip</Link>
+          <Link href="/trips/new">Plan a Journey</Link>
         </Button>
       </div>
     );
   }
 
   return (
-    <div className="rounded-2xl border border-emerald-200/70 bg-gradient-to-br from-emerald-50 to-teal-50/60 p-6 dark:border-emerald-900/60 dark:from-emerald-950/50 dark:to-slate-900">
+    <div className="journey-ticket rounded-xl border border-accent/45 bg-gradient-to-br from-card via-card to-muted/65 p-6 shadow-soft">
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-primary">
           <Clock className="h-3.5 w-3.5" />
-          {timeLeft?.active ? "Active Trip" : "Next Departure"}
+          {timeLeft?.active ? "On the Road" : "Next Departure"}
         </span>
         <span className="text-xs text-muted-foreground">{trip.destinationName}</span>
       </div>
 
-      <h3 className="mt-2 font-display text-xl font-bold text-foreground">{trip.title}</h3>
+      <h3 className="mt-2 font-editorial text-2xl font-bold text-foreground">{trip.title}</h3>
 
       {timeLeft && (
-        <div className="mt-4 grid grid-cols-3 gap-3 text-center">
+        <div className="mt-4 grid grid-cols-3 gap-2.5 text-center">
           {[
             { label: "Days", value: timeLeft.days },
             { label: "Hours", value: timeLeft.hours },
             { label: "Minutes", value: timeLeft.mins },
           ].map((slot) => (
-            <div key={slot.label} className="rounded-xl border border-border bg-card p-2.5">
-              <div className="font-display text-2xl font-bold text-primary">{slot.value}</div>
+            <div key={slot.label} className="rounded-lg border border-border bg-background/70 p-2.5">
+              <div className="font-editorial text-2xl font-bold tabular-nums text-primary">
+                {slot.value}
+              </div>
               <div className="text-[11px] text-muted-foreground">{slot.label}</div>
             </div>
           ))}
@@ -76,7 +78,7 @@ export function CountdownCard({ trip }) {
 
       <Button asChild size="sm" className="mt-4 w-full gap-1.5">
         <Link href={`/trips/${trip.id}/itinerary`}>
-          Open Itinerary <ArrowRight className="h-3.5 w-3.5" />
+          Open Travel Diary <ArrowRight className="h-3.5 w-3.5" />
         </Link>
       </Button>
     </div>

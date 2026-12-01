@@ -56,15 +56,15 @@ export const ACCOMMODATION_OPTIONS = [
 ];
 
 export const BUDGET_CATEGORIES = [
-  { value: "TRANSPORTATION", label: "Transportation", color: "#047857" },
-  { value: "ACCOMMODATION", label: "Accommodation", color: "#0F766E" },
-  { value: "FOOD", label: "Food & Dining", color: "#F59E0B" },
-  { value: "LOCAL_TRAVEL", label: "Local Travel", color: "#0284C7" },
-  { value: "ACTIVITIES", label: "Activities", color: "#16A34A" },
-  { value: "ENTRY_TICKETS", label: "Entry Tickets", color: "#8B5CF6" },
-  { value: "SHOPPING", label: "Shopping", color: "#EC4899" },
-  { value: "EMERGENCY_FUND", label: "Emergency Fund", color: "#DC2626" },
-  { value: "MISCELLANEOUS", label: "Miscellaneous", color: "#64748B" },
+  { value: "TRANSPORTATION", label: "Transportation", color: "#293B59" },
+  { value: "ACCOMMODATION", label: "Accommodation", color: "#344C3D" },
+  { value: "FOOD", label: "Food & Dining", color: "#C69B50" },
+  { value: "LOCAL_TRAVEL", label: "Local Travel", color: "#4D6D62" },
+  { value: "ACTIVITIES", label: "Activities", color: "#B65335" },
+  { value: "ENTRY_TICKETS", label: "Entry Tickets", color: "#8C5132" },
+  { value: "SHOPPING", label: "Shopping", color: "#A66A46" },
+  { value: "EMERGENCY_FUND", label: "Emergency Fund", color: "#B9382C" },
+  { value: "MISCELLANEOUS", label: "Miscellaneous", color: "#746658" },
 ];
 
 export const DIETARY_PREFERENCES = [
@@ -84,15 +84,16 @@ export const TRIP_STATUS_LABELS = {
   ACTIVE: { label: "Active", tone: "accent" },
   COMPLETED: { label: "Completed", tone: "success" },
   CANCELLED: { label: "Cancelled", tone: "danger" },
+  ARCHIVED: { label: "Archived", tone: "neutral" },
 };
 
 export const DAY_ROUTE_COLORS = [
-  "#047857",
-  "#0F766E",
-  "#F59E0B",
-  "#2563EB",
-  "#9333EA",
-  "#E11D48",
-  "#0D9488",
-  "#D97706",
+  "#B65335",
+  "#344C3D",
+  "#293B59",
+  "#C69B50",
+  "#8C4A32",
+  "#2B6662",
+  "#6B4E3D",
+  "#9E6B3B",
 ];

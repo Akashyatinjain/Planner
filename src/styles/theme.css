@@ -1,0 +1,140 @@
+:root {
+  /* Indian Heritage Light Palette */
+  --background: 35 55% 91%; /* Sandstone #F5EBDD */
+  --foreground: 30 14% 14%; /* Charcoal Brown #29241F */
+
+  --card: 37 100% 97%; /* Ivory #FFF9EF */
+  --card-foreground: 30 14% 14%;
+
+  --popover: 37 100% 97%; /* Ivory #FFF9EF */
+  --popover-foreground: 30 14% 14%;
+
+  --primary: 14 55% 46%; /* Terracotta #B65335 */
+  --primary-hover: 14 60% 38%; /* Deep Terracotta #9B3F24 */
+  --primary-foreground: 37 100% 97%; /* Ivory #FFF9EF */
+
+  --secondary: 143 19% 25%; /* Forest Green #344C3D */
+  --secondary-foreground: 37 100% 97%;
+
+  --indigo: 218 37% 25%; /* Royal Indigo #293B59 */
+  --indigo-foreground: 35 55% 91%;
+
+  --accent: 38 51% 55%; /* Antique Gold #C69B50 */
+  --accent-foreground: 30 14% 14%;
+
+  --sand: 31 48% 69%; /* Desert Sand #D6B18A */
+  --muted: 34 38% 85%; /* Soft Warm Sand */
+  --muted-foreground: 30 14% 40%; /* Earth Brown #746658 */
+
+  --border: 34 32% 80%; /* Warm Beige #DCCDBA */
+  --input: 34 30% 76%;
+  --ring: 14 55% 46%;
+
+  --destructive: 6 66% 45%;
+  --destructive-foreground: 37 100% 97%;
+
+  --success: 143 28% 32%;
+  --success-foreground: 37 100% 97%;
+
+  --radius: 0.75rem;
+}
+
+.dark {
+  --background: 120 6% 10%; /* #181B18 */
+  --foreground: 35 55% 91%; /* Sandstone #F5EBDD */
+
+  --card: 110 8% 15%; /* #242923 */
+  --card-foreground: 35 55% 91%;
+
+  --popover: 110 8% 16%;
+  --popover-foreground: 35 55% 91%;
+
+  --primary: 18 57% 58%; /* #D17B56 */
+  --primary-hover: 18 64% 64%;
+  --primary-foreground: 120 6% 10%;
+
+  --secondary: 142 18% 35%;
+  --secondary-foreground: 35 55% 91%;
+
+  --indigo: 217 34% 33%;
+  --indigo-foreground: 35 55% 91%;
+
+  --accent: 37 56% 63%; /* #D6AD6B */
+  --accent-foreground: 120 6% 10%;
+
+  --sand: 32 32% 32%;
+  --muted: 112 7% 20%;
+  --muted-foreground: 37 14% 66%; /* #B5AB9B */
+
+  --border: 107 7% 25%; /* #3D443B */
+  --input: 107 7% 28%;
+  --ring: 18 57% 58%;
+}
+
+/* Regional Adaptive Theme Tokens */
+[data-region="rajasthan"] {
+  --primary: 14 55% 46%;
+  --accent: 38 55% 52%;
+}
+
+[data-region="himachal"] {
+  --primary: 151 24% 25%;
+  --secondary: 211 27% 31%;
+  --accent: 37 46% 52%;
+}
+
+[data-region="kerala"] {
+  --primary: 150 30% 25%;
+  --secondary: 176 41% 28%;
+  --accent: 38 51% 55%;
+}
+
+[data-region="goa"] {
+  --primary: 181 54% 27%;
+  --secondary: 17 56% 50%;
+  --accent: 37 54% 55%;
+}
+
+[data-region="maharashtra"] {
+  --primary: 19 65% 44%;
+  --secondary: 143 19% 25%;
+  --accent: 38 51% 55%;
+}
+
+[data-region="northeast"] {
+  --primary: 157 36% 24%;
+  --secondary: 206 28% 38%;
+  --accent: 38 51% 55%;
+}
+
+[data-region="gujarat"] {
+  --primary: 218 37% 25%;
+  --secondary: 9 52% 43%;
+  --accent: 38 51% 55%;
+}
+
+[data-region="varanasi"] {
+  --primary: 19 56% 42%;
+  --secondary: 218 37% 25%;
+  --accent: 40 62% 52%;
+}
+
+.dark[data-region="himachal"],
+.dark [data-region="himachal"] {
+  --primary: 151 34% 48%;
+}
+
+.dark[data-region="kerala"],
+.dark [data-region="kerala"] {
+  --primary: 150 35% 46%;
+}
+
+.dark[data-region="goa"],
+.dark [data-region="goa"] {
+  --primary: 181 42% 48%;
+}
+
+.dark[data-region="gujarat"],
+.dark [data-region="gujarat"] {
+  --primary: 37 56% 63%;
+}

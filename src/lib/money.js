@@ -76,3 +76,9 @@ export function formatMoney(amount, currency = "INR") {
   }).format(Math.abs(num));
   return `${num < 0 ? "-" : ""}${symbol}${formatted}`;
 }
+
+export function isActivityCostUnknown(activity) {
+  return Number(activity.estimatedCost || 0) === 0 &&
+    !["ACCOMMODATION", "FOOD", "TRANSPORTATION"].includes(activity.activityType) &&
+    !/^(public visit allowance|browsing allowance|unpriced flexible time|free admission)/i.test(activity.costBasis || "");
+}

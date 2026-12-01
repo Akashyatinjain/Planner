@@ -19,7 +19,6 @@ export default async function sitemap() {
 
   try {
     const destinations = await prisma.destination.findMany({
-      where: { isPublished: true },
       select: { slug: true, updatedAt: true },
       take: 200,
     });

@@ -36,28 +36,14 @@ function totalsFromOrder(order, distancesKm, durationsMin, bufferMin) {
  * Phase E: Heuristic Nearest-Neighbor + 2-Opt Route Optimizer honoring locked anchors,
  * preferred transport mode, and traffic/transfer buffers.
  */
-export async function optimizeClusterRoute(stops, { transportModes = [], userId = null, tripId = null } = {}) {
+export async function optimizeClusterRoute(stops, {
+  transportModes = [], userId = null, tripId = null, preserveOrder = false, deferPolyline = false,
+} = {}) {
   const mode = resolveEffectiveMode(transportModes);
   const bufferMin = BUFFER_BY_MODE_MIN[mode] ?? 10;
 
   const routable = stops.filter((s) => s.latitude != null && s.longitude != null);
   const nonRoutable = stops.filter((s) => s.latitude == null || s.longitude == null);
-
-  if (routable.length < 2) {
-    return {
-      mode,
-      bufferMin,
-      changed: false,
-      orderedStops: stops,
-      segments: [],
-      polyline: null,
-      totalDistanceKm: 0,
-      totalDurationMin: 0,
-      method: "single-stop",
-      verificationStatus: "VERIFIED",
-      isApproximate: false,
-    };
-  }
 
   const matrix = await routesIntegrationService.computeMatrix(routable, mode, { userId, tripId });
   const n = routable.length;
@@ -72,11 +58,11 @@ export async function optimizeClusterRoute(stops, { transportModes = [], userId 
   const lockedPositions = new Set(
     routable.map((s, idx) => (s.isLocked ? idx : -1)).filter((idx) => idx !== -1)
   );
-  const bestOrder = Array(n).fill(null);
+  const bestOrder = preserveOrder ? [...originalOrder] : Array(n).fill(null);
   for (const l of lockedPositions) bestOrder[l] = l;
 
   const unlocked = originalOrder.filter((idx) => !lockedPositions.has(idx));
-  if (unlocked.length > 0) {
+  if (!preserveOrder && unlocked.length > 0) {
     const remaining = new Set(unlocked);
     for (let pos = 0; pos < n; pos++) {
       if (bestOrder[pos] !== null) continue;
@@ -150,6 +136,21 @@ export async function optimizeClusterRoute(stops, { transportModes = [], userId 
     optTotals = originalTotals;
   }
 
+  const keyOf = (stop) => stop?.candidateId || stop?.id;
+  const indexByKey = new Map(routable.map((stop, index) => [keyOf(stop), index]).filter(([key]) => key));
+  function travelBetween(from, to) {
+    const fromIndex = indexByKey.get(keyOf(from));
+    const toIndex = indexByKey.get(keyOf(to));
+    if (!from || !to || from === to) return { distanceFromPrevKm: 0, travelTimeFromPrevMin: 0 };
+    if (fromIndex == null || toIndex == null) {
+      return { distanceFromPrevKm: null, travelTimeFromPrevMin: bufferMin + 15 };
+    }
+    const distance = matrix.distancesKm[fromIndex][toIndex];
+    const duration = matrix.durationsMin[fromIndex][toIndex];
+    const samePoint = from.latitude === to.latitude && from.longitude === to.longitude;
+    return { distanceFromPrevKm: distance, travelTimeFromPrevMin: samePoint ? 0 : duration + bufferMin };
+  }
+
   const orderedRoutable = finalOrder.map((origIdx, stepIdx) => {
     const prevOrigIdx = stepIdx > 0 ? finalOrder[stepIdx - 1] : null;
     const distanceFromPrevKm =
@@ -182,14 +183,53 @@ export async function optimizeClusterRoute(stops, { transportModes = [], userId 
     });
   }
 
-  const polyline = await routesIntegrationService.computePolyline(orderedRoutable, mode);
+  const polyline = deferPolyline ? null : await routesIntegrationService.computePolyline(orderedRoutable, mode);
   const changed = finalOrder.some((v, idx) => v !== idx);
+
+  async function summarizeTimeline(activities) {
+    const physicalStops = activities.filter((act) => act.candidateId || act.isLocked);
+    const segments = [];
+    let totalDistanceKm = 0;
+    let totalDurationMin = 0;
+    for (let i = 1; i < physicalStops.length; i++) {
+      const from = physicalStops[i - 1];
+      const to = physicalStops[i];
+      const distance = to.distanceFromPrevKm;
+      const minutes = to.travelTimeFromPrevMin || 0;
+      const approximate = matrix.isApproximate || distance == null;
+      totalDistanceKm += distance || 0;
+      totalDurationMin += minutes;
+      if (distance == null) continue;
+      const buffer = Math.min(bufferMin, minutes);
+      segments.push({
+        sortOrder: segments.length,
+        fromTempKey: keyOf(from),
+        toTempKey: keyOf(to),
+        mode,
+        distanceMeters: Math.round(distance * 1000),
+        durationSeconds: (minutes - buffer) * 60,
+        bufferSeconds: buffer * 60,
+        sourceProvider: matrix.method,
+        verificationStatus: approximate ? "ESTIMATED" : matrix.verificationStatus,
+        isApproximate: approximate,
+      });
+    }
+    const hasMissingCoordinates = physicalStops.some((act) => act.latitude == null || act.longitude == null);
+    return {
+      segments,
+      totalDistanceKm: Math.round(totalDistanceKm * 100) / 100,
+      totalDurationMin,
+      polyline: hasMissingCoordinates ? null : await routesIntegrationService.computePolyline(physicalStops, mode),
+    };
+  }
 
   return {
     mode,
     bufferMin,
     changed,
-    orderedStops: [...orderedRoutable, ...nonRoutable],
+    orderedStops: preserveOrder ? stops : [...orderedRoutable, ...nonRoutable],
+    travelBetween,
+    summarizeTimeline,
     segments,
     polyline,
     originalDistanceKm: originalTotals.distanceKm,

@@ -1,4 +1,5 @@
 import { evaluateOpeningHoursForDate, parseTimeToMinutes } from "./time-scheduler";
+import { matchesPlaceName } from "./candidate-selector";
 
 /**
  * Phase I: Hard Constraint Validator verifying place grounding, dates, overlaps,
@@ -9,6 +10,7 @@ export function validateGeneratedItinerary({
   days = [],
   candidates = [],
   budgetSummary,
+  unchangedDays = [],
 }) {
   const violations = [];
   const warnings = [];
@@ -30,7 +32,7 @@ export function validateGeneratedItinerary({
       const startMin = act.startMinute ?? parseTimeToMinutes(act.startTime);
       const endMin = act.endMinute ?? parseTimeToMinutes(act.endTime);
 
-      if (act.candidateId || act.placeReferenceId) {
+      if (!act.isLocked && (act.candidateId || (candidates.length > 0 && act.placeReferenceId))) {
         totalScheduledAttractions += 1;
         if (
           (act.candidateId && candidateIds.has(act.candidateId)) ||
@@ -96,7 +98,9 @@ export function validateGeneratedItinerary({
           message: `Day ${day.dayNumber}: "${act.title}" is scheduled on a closed day (${ohCheck.warning}).`,
         });
       } else if (ohCheck.status === "UNVERIFIED" && act.activityType !== "FOOD" && act.activityType !== "ACCOMMODATION") {
-        warnings.push(`Day ${day.dayNumber} (${act.title}): Verify opening hours directly before visiting.`);
+        if (act.candidateId || act.placeId || act.placeReferenceId || act.latitude != null) {
+          warnings.push(`Day ${day.dayNumber} (${act.title}): Verify opening hours directly before visiting.`);
+        }
       }
     }
 
@@ -114,12 +118,10 @@ export function validateGeneratedItinerary({
   }
 
   // Must-visit coverage check
-  const allTitlesLower = days
-    .flatMap((d) => d.activities || [])
-    .map((a) => String(a.title || "").toLowerCase());
+  const allStops = [...days, ...unchangedDays].flatMap((d) => d.activities || []);
+  const placesById = new Map(candidates.map((place) => [place.candidateId, place]));
   for (const mv of trip.mustVisit || []) {
-    const tok = String(mv).toLowerCase().trim();
-    if (tok && !allTitlesLower.some((t) => t.includes(tok))) {
+    if (mv.trim() && !allStops.some((act) => matchesPlaceName(placesById.get(act.candidateId) || act, mv))) {
       warnings.push(`Must-visit location "${mv}" could not be matched cleanly in verified data.`);
     }
   }

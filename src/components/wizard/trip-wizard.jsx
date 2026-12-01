@@ -238,13 +238,13 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <div className="space-y-3 rounded-2xl border border-border/80 bg-card bg-atlas-grid p-4 shadow-soft sm:p-5">
+      <div className="space-y-4 rounded-xl border border-border bg-card bg-atlas-grid p-4 shadow-soft sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-primary">
-              Step {step} of {STEPS.length}
+            <p className="font-hindi text-xs text-primary">
+              पड़ाव {step} / {STEPS.length} · Journey Milestone
             </p>
-            <h1 className="font-display text-xl font-bold sm:text-2xl">{STEPS[step - 1].title}</h1>
+            <h1 className="font-editorial text-2xl font-bold sm:text-3xl">{STEPS[step - 1].title}</h1>
           </div>
           <Button
             type="button"
@@ -262,7 +262,7 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
           </Button>
         </div>
         <Progress value={progressPct} />
-        <div className="no-scrollbar flex gap-2 overflow-x-auto pb-0.5 md:grid md:grid-cols-5 md:overflow-visible">
+        <div className="no-scrollbar relative flex gap-2 overflow-x-auto pb-1 md:grid md:grid-cols-5 md:overflow-visible">
           {STEPS.map((s) => {
             const done = s.id < step;
             const current = s.id === step;
@@ -272,18 +272,22 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
                 type="button"
                 onClick={() => (s.id < step ? setStep(s.id) : null)}
                 className={cn(
-                  "flex min-h-[38px] shrink-0 items-center gap-2 rounded-xl border px-3 py-1.5 text-xs transition-colors",
+                  "flex min-h-[42px] shrink-0 items-center gap-2 rounded-xl border px-3 py-1.5 text-xs transition-all",
                   current
-                    ? "border-primary bg-primary/10 font-semibold text-primary"
+                    ? "border-primary bg-primary/12 font-semibold text-primary shadow-xs"
                     : done
-                      ? "border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100/70 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
-                      : "border-border bg-card text-muted-foreground"
+                      ? "border-secondary/45 bg-secondary/10 text-secondary hover:bg-secondary/15"
+                      : "border-border bg-card/80 text-muted-foreground"
                 )}
               >
                 <span
                   className={cn(
                     "flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold",
-                    current || done ? "bg-primary text-white" : "bg-muted text-muted-foreground"
+                    current
+                      ? "bg-primary text-primary-foreground"
+                      : done
+                        ? "bg-secondary text-secondary-foreground"
+                        : "bg-muted text-muted-foreground"
                   )}
                 >
                   {done ? <Check className="h-3 w-3" /> : s.id}

@@ -34,8 +34,9 @@ import {
 } from "@/components/ui/dialog";
 import { BUDGET_CATEGORIES } from "@/lib/constants";
 import { formatMoney, roundMoney } from "@/lib/money";
+import { TripCostEstimate } from "./trip-cost-estimate";
 
-export function BudgetDashboard({ trip, categories, expenses, members, canEdit }) {
+export function BudgetDashboard({ trip, categories, expenses, members, canEdit, budgetSummary }) {
   const router = useRouter();
   const [editOpen, setEditOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -203,11 +204,13 @@ export function BudgetDashboard({ trip, categories, expenses, members, canEdit }
         </div>
       )}
 
-      {/* 9 KPI Metric Cards */}
+      <TripCostEstimate summary={budgetSummary} />
+
+      {/* KPI metric cards */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
         {[
           { label: "Total Allocated Budget", value: formatMoney(totalBudget, trip.currency) },
-          { label: "Estimated Activities", value: formatMoney(estimatedTotal, trip.currency) },
+          { label: "Estimated Trip Cost", value: formatMoney(estimatedTotal, trip.currency) },
           { label: "Actual Expenses", value: formatMoney(actualTotal, trip.currency) },
           { label: "Remaining Actual", value: formatMoney(remainingActual, trip.currency) },
           { label: "Projected Remaining", value: formatMoney(projectedRemaining, trip.currency) },
@@ -278,8 +281,8 @@ export function BudgetDashboard({ trip, categories, expenses, members, canEdit }
                 />
                 <YAxis tick={{ fontSize: 10 }} width={52} />
                 <RechartsTooltip formatter={(v) => formatMoney(v, trip.currency)} />
-                <Bar dataKey="allocated" fill="#0F766E" opacity={0.4} name="Allocated" />
-                <Bar dataKey="actual" fill="#047857" name="Actual" />
+                <Bar dataKey="allocated" fill="#344C3D" opacity={0.45} name="Allocated" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="actual" fill="#B65335" name="Actual" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </CardContent>
@@ -304,9 +307,9 @@ export function BudgetDashboard({ trip, categories, expenses, members, canEdit }
                   <Line
                     type="monotone"
                     dataKey="amount"
-                    stroke="#047857"
+                    stroke="#B65335"
                     strokeWidth={2.5}
-                    dot={{ r: 4 }}
+                    dot={{ r: 4, fill: "#C69B50" }}
                   />
                 </LineChart>
               </ResponsiveContainer>

@@ -117,7 +117,7 @@ export function DocumentsClient({ tripId, initialDocuments, canEdit }) {
               </Select>
             </div>
 
-            <label className="flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-white hover:bg-primary-hover">
+            <label className="flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover">
               {uploading ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (

@@ -55,7 +55,10 @@ export const transportIntegrationService = {
    * Estimate intercity & local transport options + India rail/bus/auto planning ranges
    * without making false ticket/availability claims.
    */
-  async searchTransport({ origin, destination, travellers = 2, startDate = null, currency = "INR" }) {
+  async searchTransport({
+    origin, destination, travellers = 2, startDate = null, currency = "INR",
+    originCoordinates = null, destinationCoordinates = null,
+  }) {
     const cleanOrigin = String(origin || "").trim();
     const cleanDest = String(destination || "").trim();
 
@@ -69,15 +72,19 @@ export const transportIntegrationService = {
     }
 
     const [geoO, geoD] = await Promise.all([
-      geocodeLocation(cleanOrigin),
-      geocodeLocation(cleanDest),
+      originCoordinates?.latitude != null && originCoordinates?.longitude != null
+        ? originCoordinates
+        : geocodeLocation(cleanOrigin),
+      destinationCoordinates?.latitude != null && destinationCoordinates?.longitude != null
+        ? destinationCoordinates
+        : geocodeLocation(cleanDest),
     ]);
 
     const straightKm =
       geoO && geoD
         ? haversineDistanceKm(geoO.latitude, geoO.longitude, geoD.latitude, geoD.longitude)
         : null;
-    const estRoadKm = straightKm ? Math.round(straightKm * 1.25) : 350;
+    const estRoadKm = straightKm != null ? Math.round(straightKm * 1.25) : 350;
 
     const links = buildExternalTransitLinks(cleanOrigin, cleanDest);
     const isIndiaTrip =
@@ -88,6 +95,22 @@ export const transportIntegrationService = {
     const options = [];
 
     if (isIndiaTrip) {
+      for (const [mode, label, pricePerKm, capacity] of [
+        ["CAR", "Self-drive car fuel and toll allowance", 9, 4],
+        ["MOTORCYCLE", "Motorcycle fuel and toll allowance", 4, 2],
+      ]) {
+        options.push({
+          mode,
+          label,
+          estimatedDurationHours: Math.max(1, Math.round((estRoadKm / 55) * 10) / 10),
+          estimatedFarePerGroupInr: Math.round(Math.max(250, estRoadKm * pricePerKm)) * Math.ceil(travellers / capacity),
+          isPerPerson: false,
+          verificationStatus: "ESTIMATED",
+          isLiveAvailability: false,
+          bookingUrl: `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(cleanOrigin)}&destination=${encodeURIComponent(cleanDest)}&travelmode=driving`,
+          note: "Fuel and toll allowance. Rental, parking and driver fees depend on your arrangements.",
+        });
+      }
       if (estRoadKm <= 1600) {
         options.push({
           mode: "TRAIN",
@@ -145,6 +168,7 @@ export const transportIntegrationService = {
       origin: cleanOrigin,
       destination: cleanDest,
       estimatedDistanceKm: estRoadKm,
+      usesFallbackDistance: straightKm == null,
       travellers,
       verificationStatus: "ESTIMATED",
       isLiveAvailability: false,

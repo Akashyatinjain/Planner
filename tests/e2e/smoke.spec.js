@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 test.describe("TripCraft AI smoke flows", () => {
   test("landing page renders hero and quick planner", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: /Your Next Adventure Starts Here/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /India, one journey at a time/i })).toBeVisible();
     await expect(page.getByRole("button", { name: /Generate My Trip/i })).toBeVisible();
   });
 

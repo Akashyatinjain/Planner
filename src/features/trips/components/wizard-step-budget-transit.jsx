@@ -149,7 +149,7 @@ export function WizardStepBudgetTransit({
               className={cn(
                 "min-h-[38px] rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors",
                 (form.transportModes || []).includes(mode.value)
-                  ? "border-primary bg-primary text-white"
+                  ? "border-primary bg-primary text-primary-foreground"
                   : "border-border bg-card text-muted-foreground hover:text-foreground"
               )}
             >
@@ -170,7 +170,7 @@ export function WizardStepBudgetTransit({
               className={cn(
                 "min-h-[38px] rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors",
                 (form.accommodationPrefs || []).includes(stay.value)
-                  ? "border-primary bg-primary text-white"
+                  ? "border-primary bg-primary text-primary-foreground"
                   : "border-border bg-card text-muted-foreground hover:text-foreground"
               )}
             >

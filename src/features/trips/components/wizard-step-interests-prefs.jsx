@@ -150,7 +150,7 @@ export function WizardStepPersonalization({ form, updateForm, toggleArrayField }
               className={cn(
                 "min-h-[38px] rounded-full border px-3.5 py-1.5 text-xs font-medium",
                 (form.dietaryPrefs || []).includes(diet)
-                  ? "border-primary bg-primary text-white"
+                  ? "border-primary bg-primary text-primary-foreground"
                   : "border-border text-muted-foreground hover:text-foreground"
               )}
             >

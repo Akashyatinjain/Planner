@@ -42,9 +42,9 @@ import { cn, getInitials } from "@/lib/utils";
 
 function getTimeGreeting() {
   const hour = new Date().getHours();
-  if (hour < 12) return "Good morning";
-  if (hour < 17) return "Good afternoon";
-  return "Good evening";
+  if (hour < 12) return "सुप्रभात · Good morning";
+  if (hour < 17) return "नमस्ते · Good afternoon";
+  return "शुभ संध्या · Good evening";
 }
 
 export function AppShell({ user, unreadNotifications = 0, recentNotifications = [], children }) {
@@ -54,7 +54,7 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
-  const todayFormatted = new Date().toLocaleDateString("en-US", {
+  const todayFormatted = new Date().toLocaleDateString("en-IN", {
     weekday: "short",
     month: "short",
     day: "numeric",
@@ -62,20 +62,20 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
   });
 
   const navItems = [
-    { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
-    { href: "/trips", label: "My Trips", icon: Briefcase },
-    { href: "/trips/new", label: "Create Trip", icon: PlusCircle },
-    { href: "/explore", label: "Explore Destinations", icon: Compass },
-    { href: "/assistant", label: "AI Travel Assistant", icon: Bot },
-    { href: "/saved", label: "Saved Places", icon: Heart },
+    { href: "/dashboard", label: "Travel Journal", icon: LayoutDashboard },
+    { href: "/trips", label: "My Journeys", icon: Briefcase },
+    { href: "/trips/new", label: "Plan a Trip", icon: PlusCircle },
+    { href: "/explore", label: "Explore India", icon: Compass },
+    { href: "/assistant", label: "Safar Sathi AI", icon: Bot },
+    { href: "/saved", label: "Saved Postcards", icon: Heart },
     {
       href: "/notifications",
-      label: "Notifications",
+      label: "Dispatches",
       icon: Bell,
       badge: unreadNotifications > 0 ? unreadNotifications : null,
     },
     { href: "/settings", label: "Settings", icon: Settings },
-    { href: "/contact", label: "Help and Support", icon: LifeBuoy },
+    { href: "/contact", label: "Help & Support", icon: LifeBuoy },
   ];
 
   if (user?.role === "ADMIN") {
@@ -115,7 +115,7 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
             className={cn(
               "flex min-h-[42px] items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-colors",
               active
-                ? "bg-primary/10 text-primary shadow-2xs dark:bg-emerald-950/70 dark:text-emerald-300"
+                ? "border border-accent/35 bg-primary/12 text-primary shadow-2xs"
                 : "text-muted-foreground hover:bg-muted/80 hover:text-foreground",
               collapsed && !isMobileDrawer && "justify-center px-2"
             )}
@@ -134,7 +134,7 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
 
   return (
     <div className="flex min-h-screen bg-background">
-      {/* Desktop Collapsible Sidebar */}
+      {/* Desktop Collapsible Heritage Sidebar */}
       <aside
         className={cn(
           "sticky top-0 hidden h-screen shrink-0 flex-col border-r border-border bg-card transition-all duration-200 lg:flex",
@@ -145,7 +145,8 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
           {collapsed ? (
             <Link
               href="/dashboard"
-              className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-white shadow-xs"
+              className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs"
+              aria-label="Travel Journal home"
             >
               <Compass className="h-5 w-5" />
             </Link>
@@ -182,7 +183,7 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
             type="button"
             onClick={() => signOut({ callbackUrl: "/" })}
             className={cn(
-              "flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-red-50 hover:text-destructive dark:hover:bg-red-950/40",
+              "flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive",
               collapsed && "justify-center px-2"
             )}
           >
@@ -194,8 +195,7 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top Dashboard Header */}
-        <header className="sticky top-0 z-30 border-b border-border/80 bg-card/90 backdrop-blur-lg">
+        <header className="sticky top-0 z-30 border-b border-border bg-card/90 backdrop-blur-lg">
           <div className="flex h-16 items-center justify-between gap-2 px-3 sm:gap-3 sm:px-6">
             <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
               {/* Mobile Drawer Trigger */}
@@ -205,7 +205,7 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
                     <Menu className="h-5 w-5" />
                   </Button>
                 </SheetTrigger>
-                <SheetContent side="left" className="flex w-[86vw] max-w-xs flex-col p-0">
+                <SheetContent side="left" className="flex w-[86vw] max-w-xs flex-col bg-background p-0">
                   <div className="border-b border-border p-4">
                     <SheetTitle>
                       <BrandLogo href="/dashboard" showTagline />
@@ -216,8 +216,8 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
                         <Input
                           value={searchQuery}
                           onChange={(e) => setSearchQuery(e.target.value)}
-                          placeholder="Search trips, cities..."
-                          className="h-10 bg-background pl-9"
+                          placeholder="Search journeys, cities..."
+                          className="h-10 bg-card pl-9"
                         />
                       </div>
                     </form>
@@ -238,59 +238,55 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
                 </SheetContent>
               </Sheet>
 
-              {/* Compact Mobile Brand Title / Desktop Greeting */}
               <Link href="/dashboard" className="flex items-center gap-2 sm:hidden">
-                <span className="font-display text-base font-bold tracking-tight text-foreground">
+                <span className="font-editorial text-lg font-bold tracking-tight text-foreground">
                   TripCraft <span className="text-primary">AI</span>
                 </span>
               </Link>
 
               <div className="hidden min-w-0 sm:block">
-                <p className="truncate font-display text-sm font-semibold text-foreground">
+                <p className="truncate font-editorial text-base font-bold text-foreground">
                   {getTimeGreeting()}, {user?.name?.split(" ")[0] || "Traveller"}
                 </p>
                 <p className="text-xs text-muted-foreground">{todayFormatted}</p>
               </div>
             </div>
 
-            {/* Global Search (Tablet/Desktop) */}
             <form onSubmit={handleGlobalSearch} className="hidden max-w-sm flex-1 md:block">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search trips, cities..."
-                  className="h-9 min-h-[36px] bg-background pl-9"
+                  placeholder="Search journeys, destinations..."
+                  className="h-9 min-h-[36px] bg-background/70 pl-9"
                 />
               </div>
             </form>
 
-            {/* Right Actions */}
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <Button asChild size="sm" className="gap-1.5 px-2.5 sm:px-3.5">
                 <Link href="/trips/new">
                   <PlusCircle className="h-4 w-4" />
-                  <span className="hidden sm:inline">Create New Trip</span>
-                  <span className="sm:hidden">New</span>
+                  <span className="hidden sm:inline">Plan Journey</span>
+                  <span className="sm:hidden">Plan</span>
                 </Link>
               </Button>
 
               <ThemeToggle />
 
-              {/* Notifications Dropdown */}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" size="icon" className="relative" aria-label="Notifications">
                     <Bell className="h-4 w-4" />
                     {unreadNotifications > 0 && (
-                      <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-accent ring-2 ring-card" />
+                      <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-primary ring-2 ring-card" />
                     )}
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-[min(20rem,calc(100vw-1.5rem))]">
                   <DropdownMenuLabel className="flex items-center justify-between">
-                    <span>Notifications</span>
+                    <span>Dispatches</span>
                     <Link href="/notifications" className="text-xs font-medium text-primary hover:underline">
                       View all
                     </Link>
@@ -318,11 +314,10 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
                 </DropdownMenuContent>
               </DropdownMenu>
 
-              {/* Profile Dropdown */}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" size="icon" className="rounded-full" aria-label="Account menu">
-                    <Avatar className="h-8 w-8">
+                    <Avatar className="h-8 w-8 border border-accent/40">
                       <AvatarImage src={user?.image || undefined} alt={user?.name || "User"} />
                       <AvatarFallback>{getInitials(user?.name)}</AvatarFallback>
                     </Avatar>
@@ -339,7 +334,7 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
                   <DropdownMenuItem asChild>
                     <Link href="/profile">
                       <User className="h-4 w-4" />
-                      Profile
+                      Traveller Profile
                     </Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild>
@@ -369,11 +364,10 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
             </div>
           </div>
 
-          {/* Breadcrumb Strip */}
           {breadcrumbs.length > 0 && (
             <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto whitespace-nowrap border-t border-border/60 bg-background/60 px-3 py-1.5 text-xs text-muted-foreground sm:px-6">
               <Link href="/dashboard" className="shrink-0 hover:text-foreground">
-                Home
+                Journal
               </Link>
               {breadcrumbs.map((crumb, idx) => (
                 <span key={crumb.href} className="flex shrink-0 items-center gap-1.5">
@@ -391,22 +385,26 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
           )}
         </header>
 
-        <main id="main-content" tabIndex={-1} className="flex-1 px-3.5 py-5 pb-24 sm:px-6 sm:py-6 lg:p-8 lg:pb-8 focus:outline-none">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 px-3.5 py-5 pb-24 focus:outline-none sm:px-6 sm:py-6 lg:p-8 lg:pb-8"
+        >
           {children}
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom Navigation (Home, Explore, Plan, My Trips, Profile) */}
       <nav
         aria-label="Mobile quick navigation"
         className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-border bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-lg lg:hidden"
       >
         {[
           { href: "/dashboard", label: "Home", icon: LayoutDashboard },
-          { href: "/trips", label: "Trips", icon: Briefcase },
-          { href: "/trips/new", label: "Plan", icon: PlusCircle, highlight: true },
-          { href: "/assistant", label: "AI", icon: Bot },
           { href: "/explore", label: "Explore", icon: Compass },
+          { href: "/trips/new", label: "Plan", icon: PlusCircle, highlight: true },
+          { href: "/trips", label: "My Trips", icon: Briefcase },
+          { href: "/profile", label: "Profile", icon: User },
         ].map((item) => {
           const Icon = item.icon;
           const active =
@@ -426,8 +424,8 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
               <span
                 className={cn(
                   "flex h-7 w-10 items-center justify-center rounded-full transition-colors",
-                  item.highlight && !active && "bg-primary/10 text-primary",
-                  active && "bg-primary text-white shadow-xs"
+                  item.highlight && !active && "bg-primary/12 text-primary",
+                  active && "bg-primary text-primary-foreground shadow-xs"
                 )}
               >
                 <Icon className="h-4 w-4" />

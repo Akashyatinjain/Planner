@@ -1,4 +1,5 @@
 import { majorToMinor } from "@/server/repositories/base";
+import { isActivityCostUnknown } from "@/lib/money";
 
 const DAILY_FOOD_PER_PERSON_INR = {
   BUDGET: 750,
@@ -24,10 +25,24 @@ const FX_TO_INR = {
   THB: 2.45,
 };
 
-function convertInrToTripMinor(amountInr, currency = "INR") {
+export function convertInrToTripMinor(amountInr, currency = "INR") {
   const rate = FX_TO_INR[currency] || 1;
   const major = amountInr / rate;
   return majorToMinor(major);
+}
+
+export function dailyFoodMinor(trip) {
+  const adults = Math.max(1, Number(trip.adultsCount || 1));
+  const children = Math.max(0, Number(trip.childrenCount || 0));
+  return Math.round(
+    convertInrToTripMinor(DAILY_FOOD_PER_PERSON_INR[trip.travelStyle] || 1500, trip.currency) *
+      (adults + children * 0.65)
+  );
+}
+
+function convertMinor(amount, from, to) {
+  if (!from || from === to) return Number(amount || 0);
+  return convertInrToTripMinor((Number(amount || 0) / 100) * (FX_TO_INR[from] || 1), to);
 }
 
 /**
@@ -38,8 +53,10 @@ function convertInrToTripMinor(amountInr, currency = "INR") {
 export function calculateDeterministicTripBudget({
   trip,
   days = [],
-  stays = null,
-  transport = null,
+  stays = trip.aiMetadata?.pricingInputs?.stays,
+  transport = trip.aiMetadata?.pricingInputs?.transport,
+  accommodations = trip.accommodations || [],
+  transportSegments = trip.transportSegments || [],
 }) {
   const currency = trip.currency || "INR";
   const adults = Math.max(1, Number(trip.adultsCount || 1));
@@ -47,17 +64,26 @@ export function calculateDeterministicTripBudget({
   const totalTravellers = adults + children;
   const daysCount = Math.max(1, Number(trip.durationDays || days.length || 1));
   const nights = Math.max(0, daysCount - 1);
-  const roomsRequired = Math.max(1, Math.ceil(adults / 2));
+  const roomsRequired = Math.max(1, Math.ceil(totalTravellers / 2));
   const style = trip.travelStyle || "STANDARD";
+  const recordedStays = accommodations.filter(
+    (stay) => stay.isConfirmed || stay.sourceProvider === "MANUAL"
+  );
 
   // 1. Accommodation (shared rooms)
   let accommodationMinor = 0;
   if (trip.includesAccommodation !== false && nights > 0) {
     const matchedStayTier = stays?.results?.find((s) => s.tier === style);
-    const nightlyMinor = matchedStayTier
-      ? majorToMinor(matchedStayTier.estimatedNightlyRate)
-      : convertInrToTripMinor(DAILY_STAY_NIGHT_INR[style] || 3800, currency);
-    accommodationMinor = nightlyMinor * nights * roomsRequired;
+    const nightlyMinor =
+      matchedStayTier?.estimatedNightlyRate > 0
+        ? convertMinor(majorToMinor(matchedStayTier.estimatedNightlyRate), stays.currency, currency)
+        : convertInrToTripMinor(DAILY_STAY_NIGHT_INR[style] || 3800, currency);
+    accommodationMinor = recordedStays.length
+      ? recordedStays.reduce(
+          (sum, stay) => sum + convertMinor(stay.totalCostMinor, stay.currency, currency),
+          0
+        )
+      : nightlyMinor * nights * roomsRequired;
   }
 
   // 2. Transportation (separated Outbound + Local + Return)
@@ -65,45 +91,112 @@ export function calculateDeterministicTripBudget({
   let localTransportMinor = 0;
   let returnMinor = 0;
 
-  const preferredTransit = (trip.transportModes || [])[0] || "TRAIN";
+  const intercityOptions = (transport?.options || []).filter(
+    (option) =>
+      option.estimatedFarePerPersonInr > 0 || option.mode === "CAR" || option.mode === "MOTORCYCLE"
+  );
+  const preferredTransit = (trip.transportModes || []).find((mode) =>
+    /^(TRAIN|BUS|FLIGHT|CAR|MOTORCYCLE)$/.test(mode)
+  );
+  const matchedOption =
+    intercityOptions.find((option) => option.mode === preferredTransit) ||
+    (!preferredTransit
+      ? intercityOptions.find((option) => option.mode === "TRAIN") ||
+        intercityOptions.find((option) => option.isPerPerson)
+      : null);
+  const savedFareMinor = (legType) => {
+    const segments = transportSegments.filter((segment) => segment.legType === legType);
+    if (!segments.length) return null;
+    return segments.reduce(
+      (sum, segment) =>
+        sum +
+        convertMinor(segment.estimatedFareMinor, segment.currency, currency) *
+          (segment.isPerPerson ? totalTravellers : 1),
+      0
+    );
+  };
+  const origin = trip.originName?.split(",")[0].trim().toLowerCase();
+  const destination = trip.destinationName?.split(",")[0].trim().toLowerCase();
+  const localOnly = origin && origin === destination;
   if (trip.includesTransport) {
-    const matchedOption =
-      transport?.options?.find((o) => o.mode === preferredTransit) ||
-      transport?.options?.[0];
-    const perPersonOneWayInr = matchedOption?.estimatedFarePerPersonInr || 2200;
-    outboundMinor =
-      convertInrToTripMinor(perPersonOneWayInr, currency) * totalTravellers;
-    returnMinor = trip.isRoundTrip !== false ? outboundMinor : 0;
+    const vehicleFare =
+      matchedOption?.isPerPerson === false ? matchedOption.estimatedFarePerGroupInr : null;
+    const baseFare = localOnly
+      ? 0
+      : vehicleFare ||
+        matchedOption?.estimatedFarePerPersonInr ||
+        { TRAIN: 1100, BUS: 1200, FLIGHT: 4500, CAR: 4000, MOTORCYCLE: 1800 }[preferredTransit] ||
+        2200;
+    const fareUnits = vehicleFare
+      ? 1
+      : preferredTransit === "CAR"
+        ? Math.ceil(totalTravellers / 4)
+        : preferredTransit === "MOTORCYCLE"
+          ? Math.ceil(totalTravellers / 2)
+          : totalTravellers;
+    const defaultFare = convertInrToTripMinor(baseFare, currency) * fareUnits;
+    outboundMinor = savedFareMinor("OUTBOUND") ?? defaultFare;
+    returnMinor = trip.isRoundTrip !== false ? (savedFareMinor("RETURN") ?? defaultFare) : 0;
   }
 
-  const dailyLocalGroupInr = style === "LUXURY" ? 2800 : style === "BUDGET" ? 650 : 1200;
-  localTransportMinor = convertInrToTripMinor(dailyLocalGroupInr, currency) * daysCount;
-  const transportationMinor = outboundMinor + localTransportMinor + returnMinor;
-
-  // 3. Food (per person across days — children weighted at 0.65x)
-  const effectiveFoodEaters = adults + children * 0.65;
-  const dailyFoodMinorPerPerson = convertInrToTripMinor(
-    DAILY_FOOD_PER_PERSON_INR[style] || 1500,
-    currency
-  );
-  const foodMinor = Math.round(dailyFoodMinorPerPerson * effectiveFoodEaters * daysCount);
-
-  // 4. Activities & Tickets summed deterministically from scheduled stops
-  let activitiesMinor = 0;
+  const walkingOnly = trip.transportModes?.length === 1 && trip.transportModes[0] === "WALKING";
+  const dailyConnectorMinor = walkingOnly
+    ? 0
+    : convertInrToTripMinor(style === "LUXURY" ? 550 : 250, currency);
+  const mealAllowance = dailyFoodMinor(trip);
   let unknownCostItems = 0;
-  for (const day of days) {
-    for (const act of day.activities || []) {
-      const costMinor = majorToMinor(act.estimatedCost || 0);
-      activitiesMinor += costMinor;
-      if (costMinor === 0 && act.activityType !== "ACCOMMODATION") {
+  const daysByNumber = new Map(days.map((day, index) => [day.dayNumber ?? index + 1, day]));
+  const dailyCosts = Array.from({ length: daysCount }, (_, index) => {
+    const dayNumber = index + 1;
+    const day = daysByNumber.get(dayNumber);
+    let scheduledFoodMinor = 0;
+    let activitiesMinor = 0;
+    const transfers = [];
+    for (const act of day?.activities || []) {
+      const costMinor = majorToMinor(act.estimatedCost);
+      if (act.activityType === "FOOD") scheduledFoodMinor += costMinor;
+      else if (act.activityType !== "ACCOMMODATION" && act.activityType !== "TRANSPORTATION")
+        activitiesMinor += costMinor;
+      if (isActivityCostUnknown(act)) {
         unknownCostItems += 1;
       }
+      if (!act.travelTimeFromPrevMin || !act.transportationMode) continue;
+      const distance = Number(act.distanceFromPrevKm ?? 3);
+      const mode = act.transportationMode;
+      const fareInr =
+        mode === "WALKING" || mode === "CYCLING"
+          ? 0
+          : mode === "TRANSIT" || mode === "PUBLIC_TRANSPORT"
+            ? Math.max(15, Math.ceil(distance * 4)) * totalTravellers
+            : Math.max(70, Math.ceil(45 + distance * 24)) * Math.ceil(totalTravellers / 4);
+      transfers.push({
+        activityId: act.id ?? null,
+        title: act.title,
+        fareMinor: convertInrToTripMinor(fareInr, currency),
+      });
     }
-  }
+    const localMinor = dailyConnectorMinor + transfers.reduce((sum, leg) => sum + leg.fareMinor, 0);
+    const foodMinor = Math.max(mealAllowance, scheduledFoodMinor);
+    return {
+      dayNumber,
+      foodMinor,
+      scheduledFoodMinor,
+      activitiesMinor,
+      localTransportMinor: localMinor,
+      transfers,
+      totalMinor: foodMinor + activitiesMinor + localMinor,
+    };
+  });
+  const foodMinor = dailyCosts.reduce((sum, day) => sum + day.foodMinor, 0);
+  const activitiesMinor = dailyCosts.reduce((sum, day) => sum + day.activitiesMinor, 0);
+  localTransportMinor = Math.max(
+    savedFareMinor("LOCAL") || 0,
+    dailyCosts.reduce((sum, day) => sum + day.localTransportMinor, 0)
+  );
+  const transportationMinor = outboundMinor + localTransportMinor + returnMinor;
 
   // 5. Subtotal + Taxes/Fees (5%) + Emergency Reserve (configurable, default 10%)
-  const subtotalMinor =
-    accommodationMinor + transportationMinor + foodMinor + activitiesMinor;
+  const subtotalMinor = accommodationMinor + transportationMinor + foodMinor + activitiesMinor;
   const taxesAndFeesMinor = Math.round(subtotalMinor * 0.05);
   const emergencyReservePct = 10;
   const emergencyMinor = Math.round((subtotalMinor * emergencyReservePct) / 100);
@@ -121,6 +214,7 @@ export function calculateDeterministicTripBudget({
     currency,
     nights,
     roomsRequired,
+    accommodationUsesSavedStays: recordedStays.length > 0,
     totalTravellers,
     plannedBudgetMinor,
     estimatedTotalMinor,
@@ -132,6 +226,15 @@ export function calculateDeterministicTripBudget({
     hasUnknownCosts: unknownCostItems > 0,
     unknownCostItemsCount: unknownCostItems,
     emergencyReservePct,
+    dailyCosts,
+    intercityMode: matchedOption?.mode || preferredTransit || null,
+    includesIntercity: Boolean(trip.includesTransport && !localOnly),
+    intercityIsApproximate: Boolean(
+      trip.includesTransport &&
+      !localOnly &&
+      transportSegments.every((segment) => segment.legType === "LOCAL") &&
+      (!matchedOption || transport?.usesFallbackDistance)
+    ),
     breakdownMinor: {
       accommodation: accommodationMinor,
       outboundTransport: outboundMinor,
@@ -151,7 +254,7 @@ export function calculateDeterministicTripBudget({
     },
     disclaimer:
       unknownCostItems > 0
-        ? `${unknownCostItems} scheduled stop(s) have unverified/unknown ticket costs and are excluded from totals.`
-        : "Calculated deterministically from current accommodation, transport, dining, and activity estimates.",
+        ? `Planning estimates. ${unknownCostItems} scheduled stops still have unknown prices.`
+        : "Planning estimates. Check current fares, room rates and admission before booking.",
   };
 }

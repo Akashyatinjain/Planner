@@ -3,67 +3,84 @@ import { BrandLogo } from "@/components/brand-logo";
 
 export function PublicFooter() {
   return (
-    <footer className="border-t border-border bg-card">
-      <div className="container py-12">
+    <footer className="relative border-t border-border bg-card">
+      <div className="ajrakh-divider opacity-80" aria-hidden="true" />
+      <div className="container py-12 sm:py-14">
         <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-3">
             <BrandLogo showTagline />
-            <p className="max-w-xs text-sm text-muted-foreground">
-              AI-powered travel architecture for thoughtful itineraries, optimized routes, shared
-              budgets, and effortless group collaboration.
+            <p className="font-hindi text-lg text-primary">अपनी राह, अपनी कहानी।</p>
+            <p className="max-w-xs text-sm leading-relaxed text-muted-foreground">
+              A handcrafted Indian travel journal paired with grounded route optimization,
+              minor-unit expense splitting, and Safar Sathi AI guidance.
             </p>
           </div>
 
           <div>
-            <h3 className="font-display text-sm font-semibold text-foreground">Platform</h3>
+            <h3 className="font-editorial text-base font-bold text-foreground">Destinations</h3>
             <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
               <li>
                 <Link href="/explore" className="hover:text-primary">
-                  Explore Destinations
+                  Explore India
+                </Link>
+              </li>
+              <li>
+                <Link href="/destinations/jaipur-rajasthan" className="hover:text-primary">
+                  Rajasthan — Land of Kings
+                </Link>
+              </li>
+              <li>
+                <Link href="/destinations/manali-himachal-pradesh" className="hover:text-primary">
+                  Himachal &amp; Himalayas
+                </Link>
+              </li>
+              <li>
+                <Link href="/destinations/munnar-kerala" className="hover:text-primary">
+                  Kerala Backwaters
+                </Link>
+              </li>
+              <li>
+                <Link href="/destinations/goa-india" className="hover:text-primary">
+                  Goa Coastline
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          <div>
+            <h3 className="font-editorial text-base font-bold text-foreground">Travel Diary</h3>
+            <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+              <li>
+                <Link href="/trips/new" className="hover:text-primary">
+                  Plan a Journey
                 </Link>
               </li>
               <li>
                 <Link href="/features" className="hover:text-primary">
-                  Features
-                </Link>
-              </li>
-              <li>
-                <Link href="/trips/new" className="hover:text-primary">
-                  Plan a New Trip
+                  How It Works
                 </Link>
               </li>
               <li>
                 <Link href="/assistant" className="hover:text-primary">
-                  AI Travel Assistant
+                  Safar Sathi AI
                 </Link>
               </li>
-            </ul>
-          </div>
-
-          <div>
-            <h3 className="font-display text-sm font-semibold text-foreground">Company</h3>
-            <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
               <li>
                 <Link href="/about" className="hover:text-primary">
-                  About TripCraft AI
-                </Link>
-              </li>
-              <li>
-                <Link href="/contact" className="hover:text-primary">
-                  Contact Us
-                </Link>
-              </li>
-              <li>
-                <Link href="/#faq" className="hover:text-primary">
-                  FAQ
+                  About Us
                 </Link>
               </li>
             </ul>
           </div>
 
           <div>
-            <h3 className="font-display text-sm font-semibold text-foreground">Legal</h3>
+            <h3 className="font-editorial text-base font-bold text-foreground">Trust &amp; Policies</h3>
             <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+              <li>
+                <Link href="/contact" className="hover:text-primary">
+                  Contact &amp; Support
+                </Link>
+              </li>
               <li>
                 <Link href="/privacy" className="hover:text-primary">
                   Privacy Policy
@@ -74,13 +91,20 @@ export function PublicFooter() {
                   Terms &amp; Conditions
                 </Link>
               </li>
+              <li>
+                <Link href="/#faq" className="hover:text-primary">
+                  Travel FAQ
+                </Link>
+              </li>
             </ul>
           </div>
         </div>
 
-        <div className="mt-10 flex flex-col items-center justify-between gap-4 border-t border-border pt-6 text-xs text-muted-foreground sm:flex-row">
-          <p>&copy; {new Date().getFullYear()} TripCraft AI. All rights reserved.</p>
-          <p>Built with real-time route optimization, decimal-safe budgeting, and transparent AI estimates.</p>
+        <div className="mt-10 flex flex-col items-center justify-between gap-4 border-t border-dashed border-border pt-6 text-xs text-muted-foreground sm:flex-row">
+          <p>&copy; {new Date().getFullYear()} TripCraft AI · सफ़र. All rights reserved.</p>
+          <p className="text-center sm:text-right">
+            Editorial gouache illustrations paired with verified route &amp; minor-unit budget tools.
+          </p>
         </div>
       </div>
     </footer>

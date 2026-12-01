@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { roundMoney, sumMoney } from "./money";
-import { majorToMinor } from "@/server/repositories/base";
+import { calculateDeterministicTripBudget } from "@/server/planner/budget-calculator";
 import { ConflictError } from "@/lib/errors";
 
 export async function mutateItinerary(tripId, mutation, { expectedTripVersion = null } = {}) {
@@ -34,26 +34,36 @@ export async function mutateItinerary(tripId, mutation, { expectedTripVersion = 
  * Recalculate estimated costs deterministically across every day, overall trip, and Budget minor totals.
  */
 export async function recalculateTripCosts(tripId, db = prisma) {
+  const trip = await db.trip.findUnique({
+    where: { id: tripId },
+    include: {
+      accommodations: true,
+      transportSegments: true,
+    },
+  });
   const days = await db.itineraryDay.findMany({
     where: { tripId },
     include: {
       activities: {
-        select: { estimatedCost: true },
+        select: {
+          title: true, estimatedCost: true, activityType: true, costBasis: true,
+          distanceFromPrevKm: true, travelTimeFromPrevMin: true, transportationMode: true,
+        },
       },
     },
   });
 
-  let tripTotal = 0;
   for (const day of days) {
     const dayCost = roundMoney(sumMoney(day.activities.map((a) => Number(a.estimatedCost || 0))));
-    tripTotal = roundMoney(tripTotal + dayCost);
     await db.itineraryDay.update({
       where: { id: day.id },
       data: { estimatedCost: dayCost },
     });
   }
 
-  const tripTotalMinor = BigInt(majorToMinor(tripTotal));
+  const summary = days.length ? calculateDeterministicTripBudget({ trip, days }) : null;
+  const tripTotalMinor = BigInt(summary?.estimatedTotalMinor || 0);
+  const tripTotal = Number(tripTotalMinor) / 100;
   await db.trip.update({
     where: { id: tripId },
     data: {
@@ -65,7 +75,7 @@ export async function recalculateTripCosts(tripId, db = prisma) {
   await db.budget
     .updateMany({
       where: { tripId },
-      data: { estimatedMinor: tripTotalMinor },
+      data: { estimatedMinor: tripTotalMinor, hasUnknownCosts: summary?.hasUnknownCosts || false },
     })
     .catch(() => {});
 

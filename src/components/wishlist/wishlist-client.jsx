@@ -38,13 +38,14 @@ export function WishlistClient({ initialItems }) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl font-bold sm:text-3xl">Saved Wishlist</h1>
+          <p className="font-hindi text-xs text-primary">स्मृति संग्रह · Postcard Collection</p>
+          <h1 className="font-editorial text-2xl font-bold sm:text-3xl">Saved Postcards</h1>
           <p className="text-sm text-muted-foreground">
-            Bookmark dream destinations and turn any saved place into a trip in one click.
+            Keep cherished Indian &amp; global regions pinned here and turn any postcard into a journey.
           </p>
         </div>
         <Button asChild variant="outline">
-          <Link href="/explore">Browse More Destinations</Link>
+          <Link href="/explore">Explore India</Link>
         </Button>
       </div>
 
@@ -65,9 +66,9 @@ export function WishlistClient({ initialItems }) {
 
       {visible.length === 0 ? (
         <EmptyState
-          icon={Heart}
-          title="Your wishlist is empty"
-          description="Save destinations from Explore to organize future getaways and compare daily costs."
+          withIllustration
+          title="Your postcard box is open"
+          description="Save destinations from Explore India to collect future journeys and compare daily ₹ budgets."
           action={
             <Button asChild className="gap-1.5">
               <Link href="/explore">

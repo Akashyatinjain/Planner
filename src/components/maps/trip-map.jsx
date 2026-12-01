@@ -15,8 +15,10 @@ import { Maximize2 } from "lucide-react";
 import { DAY_ROUTE_COLORS } from "@/lib/constants";
 import { Button } from "@/components/ui/button";
 
-const DEFAULT_STYLE =
-  process.env.NEXT_PUBLIC_MAPLIBRE_STYLE || "https://demotiles.maplibre.org/style.json";
+const configuredStyle = process.env.NEXT_PUBLIC_MAPLIBRE_STYLE;
+const DEFAULT_STYLE = configuredStyle && configuredStyle !== "https://demotiles.maplibre.org/style.json"
+  ? configuredStyle
+  : "https://tiles.openfreemap.org/styles/liberty";
 
 function escapeHtml(raw) {
   return String(raw || "")
@@ -242,7 +244,12 @@ export function TripMap({
             type: "line",
             source: sourceId,
             layout: { "line-join": "round", "line-cap": "round" },
-            paint: { "line-color": color, "line-width": 4, "line-opacity": 0.85 },
+            paint: {
+              "line-color": color,
+              "line-width": 4,
+              "line-opacity": 0.85,
+              ...(!day.routePolyline || day.routePolyline.isApproximate ? { "line-dasharray": [2, 2] } : {}),
+            },
           });
         }
       }
@@ -289,7 +296,7 @@ export function TripMap({
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-card px-3 py-1.5 text-[11px] text-muted-foreground">
         <span>Pins: Numbered = Day stops • H = Stay</span>
-        <span>MapLibre GL • OpenStreetMap</span>
+        <span>Dashed lines show approximate routes</span>
       </div>
     </div>
   );

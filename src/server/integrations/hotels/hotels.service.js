@@ -17,8 +17,7 @@ export const hotelsIntegrationService = {
     checkIn,
     checkOut,
     adults = 2,
-    travelStyle = "STANDARD",
-    currency = "INR",
+    children = 0,
   }) {
     const cleanDest = String(destination || "").trim();
     if (!cleanDest) {
@@ -33,7 +32,7 @@ export const hotelsIntegrationService = {
     const nights =
       checkIn && checkOut
         ? Math.max(
-            1,
+            0,
             Math.round((new Date(checkOut).getTime() - new Date(checkIn).getTime()) / 86_400_000)
           )
         : 3;
@@ -56,13 +55,13 @@ export const hotelsIntegrationService = {
     });
 
     const tips = Array.isArray(matched?.accommodationTips) ? matched.accommodationTips : [];
-    const baseCfg = STYLE_MULTIPLIER[travelStyle] || STYLE_MULTIPLIER.STANDARD;
 
     const liveConfigured = Boolean(process.env.HOTEL_PROVIDER_API_KEY);
     const searchQuery = encodeURIComponent(`${cleanDest} hotels`);
+    const roomsRequired = Math.max(1, Math.ceil((adults + children) / 2));
     const bookingSearchUrl = `https://www.booking.com/searchresults.html?ss=${searchQuery}${
-      checkIn ? `&checkin=${encodeURIComponent(String(checkIn).slice(0, 10))}` : ""
-    }${checkOut ? `&checkout=${encodeURIComponent(String(checkOut).slice(0, 10))}` : ""}&group_adults=${adults}`;
+      checkIn ? `&checkin=${new Date(checkIn).toISOString().slice(0, 10)}` : ""
+    }${checkOut ? `&checkout=${new Date(checkOut).toISOString().slice(0, 10)}` : ""}&group_adults=${adults}&group_children=${children}&no_rooms=${roomsRequired}`;
     const googleHotelsUrl = `https://www.google.com/travel/hotels/${encodeURIComponent(cleanDest)}`;
 
     const tierConfigs = [
@@ -74,7 +73,7 @@ export const hotelsIntegrationService = {
       {
         tier: "STANDARD",
         name: tips.find((t) => /standard/i.test(t.tier || ""))?.note || `${cleanDest} Standard Boutique Stays`,
-        nightly: matched ? Math.round(Number(matched.avgDailyCostMid) * 0.5) : baseCfg.defaultNightlyInr,
+        nightly: matched ? Math.round(Number(matched.avgDailyCostMid) * 0.5) : STYLE_MULTIPLIER.STANDARD.defaultNightlyInr,
       },
       {
         tier: "LUXURY",
@@ -83,13 +82,11 @@ export const hotelsIntegrationService = {
       },
     ];
 
-    const roomsRequired = Math.max(1, Math.ceil(adults / 2));
-
     return {
       isLiveAvailability: liveConfigured && false,
       verificationStatus: "ESTIMATED",
       sourceProvider: liveConfigured ? "hotel-provider-pending" : "curated-budget-estimator",
-      currency: matched ? "INR" : currency,
+      currency: "INR",
       nights,
       roomsRequired,
       disclaimer:

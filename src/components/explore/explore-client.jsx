@@ -132,7 +132,7 @@ export function ExploreClient({ initialDestinations, initialSavedIds = [], initi
             className={cn(
               "min-h-[38px] shrink-0 rounded-full border px-4 py-1.5 text-xs font-medium transition-colors",
               collection === col.id
-                ? "border-primary bg-primary text-white shadow-xs"
+                ? "border-primary bg-primary text-primary-foreground shadow-xs"
                 : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground"
             )}
           >
@@ -274,21 +274,21 @@ export function ExploreClient({ initialDestinations, initialSavedIds = [], initi
           {filtered.map((dest) => (
             <div
               key={dest.slug}
-              className="group flex flex-col overflow-hidden rounded-2xl border border-border/80 bg-card shadow-soft transition-all hover:-translate-y-0.5 hover:shadow-elevated"
+              className="postcard-stamp group flex flex-col overflow-hidden rounded-xl border border-border bg-card shadow-soft transition-all hover:-translate-y-1 hover:border-primary/45 hover:shadow-elevated"
             >
               <Link
                 href={`/destinations/${dest.slug}`}
-                className="relative aspect-[16/10] overflow-hidden bg-muted"
+                className="relative aspect-[4/3] overflow-hidden bg-muted"
               >
                 <img
                   src={dest.coverImage}
-                  alt={dest.name}
+                  alt={`${dest.name} illustration`}
                   className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/55 via-transparent to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#181B18]/70 via-transparent to-transparent" />
                 <div className="absolute left-3 top-3 flex items-center gap-1.5">
-                  <Badge className="bg-slate-950/75 text-white">{dest.country}</Badge>
-                  {dest.isTrending && <Badge variant="accent">Trending</Badge>}
+                  <Badge className="bg-[#29241F]/80 text-[#FFF9EF]">{dest.country}</Badge>
+                  {dest.isTrending && <Badge variant="accent">Featured</Badge>}
                 </div>
                 <div className="absolute right-3 top-3">
                   <WishlistButton
@@ -300,56 +300,56 @@ export function ExploreClient({ initialDestinations, initialSavedIds = [], initi
                 </div>
               </Link>
 
-              <div className="flex flex-1 flex-col justify-between space-y-4 p-5">
-                <div className="space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <Link href={`/destinations/${dest.slug}`} className="min-w-0">
-                      <h3 className="truncate font-display text-lg font-semibold group-hover:text-primary">
-                        {dest.name}
-                      </h3>
-                      <p className="flex items-center gap-1 text-xs text-muted-foreground">
-                        <MapPin className="h-3 w-3 shrink-0" />
-                        <span className="truncate">
-                          {dest.state ? `${dest.state}, ` : ""}
-                          {dest.country}
-                        </span>
-                      </p>
-                    </Link>
-                    <div className="shrink-0 text-right tabular-nums">
-                      <div className="text-xs font-semibold text-primary">
-                        {formatMoney(dest.avgDailyCostMid, dest.currency)}/day
-                      </div>
-                      {dest.recommendationScore && (
-                        <div className="text-[11px] text-muted-foreground">
-                          {dest.recommendationScore}% match
+                <div className="flex flex-1 flex-col justify-between space-y-4 p-5">
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <Link href={`/destinations/${dest.slug}`} className="min-w-0">
+                        <h3 className="truncate font-editorial text-xl font-bold group-hover:text-primary">
+                          {dest.name}
+                        </h3>
+                        <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                          <MapPin className="h-3 w-3 shrink-0 text-primary" />
+                          <span className="truncate">
+                            {dest.state ? `${dest.state}, ` : ""}
+                            {dest.country}
+                          </span>
+                        </p>
+                      </Link>
+                      <div className="shrink-0 text-right tabular-nums">
+                        <div className="text-xs font-semibold text-primary">
+                          ~{formatMoney(dest.avgDailyCostMid, dest.currency)}/day
                         </div>
-                      )}
+                        {dest.recommendationScore && (
+                          <div className="text-[11px] text-muted-foreground">
+                            {dest.recommendationScore}% match
+                          </div>
+                        )}
+                      </div>
                     </div>
+
+                    <p className="line-clamp-2 text-sm text-muted-foreground">{dest.summary}</p>
+
+                    {dest.recommendationExplanation && (
+                      <div className="flex items-start gap-1.5 rounded-xl border border-accent/35 bg-primary/8 p-2.5 text-xs text-foreground">
+                        <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                        <span>{dest.recommendationExplanation}</span>
+                      </div>
+                    )}
                   </div>
 
-                  <p className="line-clamp-2 text-sm text-muted-foreground">{dest.summary}</p>
-
-                  {dest.recommendationExplanation && (
-                    <div className="flex items-start gap-1.5 rounded-xl bg-emerald-50/70 p-2.5 text-xs text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
-                      <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
-                      <span>{dest.recommendationExplanation}</span>
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-border pt-3 text-xs text-muted-foreground">
+                    <span className="flex items-center gap-1">
+                      <Calendar className="h-3.5 w-3.5" />
+                      {dest.recommendedDays}d · {dest.bestSeason}
+                    </span>
+                    <Link
+                      href={`/trips/new?destination=${encodeURIComponent(`${dest.name}, ${dest.country}`)}`}
+                      className="font-semibold text-primary hover:underline"
+                    >
+                      Plan trip →
+                    </Link>
+                  </div>
                 </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3 text-xs text-muted-foreground">
-                  <span className="flex items-center gap-1">
-                    <Calendar className="h-3.5 w-3.5" />
-                    {dest.recommendedDays}d • {dest.bestSeason}
-                  </span>
-                  <Link
-                    href={`/trips/new?destination=${encodeURIComponent(`${dest.name}, ${dest.country}`)}`}
-                    className="font-semibold text-primary hover:underline"
-                  >
-                    Plan trip →
-                  </Link>
-                </div>
-              </div>
             </div>
           ))}
         </div>

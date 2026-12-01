@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { ConflictError, NotFoundError } from "@/lib/errors";
+import { BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
 import { recordAuditLog } from "@/lib/audit";
 import { publishTripEvent } from "@/lib/realtime";
 import { roundMoney, sumMoney } from "@/lib/money";
@@ -15,6 +15,7 @@ import { resolveDayLocalDate, scheduleDayTimeline } from "./time-scheduler";
 import { validateAndRepairItinerary } from "./constraint-solver";
 import { personalizeItineraryWithAi } from "@/server/integrations/ai/personalizer";
 import { getRegionalTravelAdvisories } from "@/server/integrations/transport/transport.service";
+import { haversineDistanceKm } from "@/lib/recommendations";
 
 async function checkCancelled(jobId) {
   if (!jobId) return false;
@@ -43,11 +44,17 @@ export async function runItineraryGeneration({
         include: { activities: { orderBy: { sortOrder: "asc" } } },
       },
       reservations: true,
+      accommodations: true,
+      transportSegments: true,
     },
   });
 
   if (!trip) {
     throw new NotFoundError("Trip not found.");
+  }
+  if (targetDayNumber !== null &&
+    (!Number.isInteger(targetDayNumber) || targetDayNumber < 1 || targetDayNumber > trip.durationDays)) {
+    throw new BadRequestError("Choose a day within the trip dates.");
   }
 
   // Stage 1: FETCHING_DATA
@@ -67,11 +74,22 @@ export async function runItineraryGeneration({
   };
 
   const maxPerDay = trip.pace === "RELAXED" ? 3 : trip.pace === "PACKED" ? 5 : 4;
+  const unchangedDays = targetDayNumber ? trip.days.filter((day) => day.dayNumber !== targetDayNumber) : [];
+  const excludedActivities = trip.days.flatMap((day) =>
+    day.activities.filter((activity) => activity.isLocked || (targetDayNumber && day.dayNumber !== targetDayNumber))
+  );
+  const lockedStopCounts = new Map(trip.days.map((day) => [
+    day.dayNumber,
+    day.activities.filter((activity) => activity.isLocked && !["FOOD", "ACCOMMODATION", "TRANSPORTATION"].includes(activity.activityType)).length,
+  ]));
   const clustered = selectAndClusterCandidates({
     candidates: fetched.candidates,
     trip: enrichedTrip,
     daysCount: trip.durationDays,
     maxPerDay,
+    excludedActivities,
+    targetDayNumber,
+    lockedStopCounts,
   });
   if (await checkCancelled(jobId)) return { cancelled: true };
 
@@ -93,7 +111,6 @@ export async function runItineraryGeneration({
   const aiDayMap = new Map(
     (aiPersonalization.ok ? aiPersonalization.data.days : []).map((d) => [d.dayNumber, d])
   );
-  const candidateById = new Map(fetched.candidates.map((c) => [c.candidateId, c]));
 
   // Stage 4: OPTIMIZING_ROUTES & TIME SCHEDULING (Phases E & F)
   if (jobId) await jobRepository.updateStage(jobId, "OPTIMIZING_ROUTES");
@@ -103,39 +120,35 @@ export async function runItineraryGeneration({
     : Array.from({ length: trip.durationDays }, (_, idx) => idx + 1);
 
   const builtDays = [];
+  const routes = new Map();
   for (const dayNum of targetNumbers) {
     const existingDay = existingDaysByNumber.get(dayNum);
     const locked = (existingDay?.activities || []).filter((a) => a.isLocked);
     const bucket = clustered.buckets.find((b) => b.dayNumber === dayNum);
     const aiDay = aiDayMap.get(dayNum);
 
-    let dayStops = [];
-    if (aiDay?.selectedCandidateIds?.length) {
-      dayStops = aiDay.selectedCandidateIds
-        .map((id) => candidateById.get(id))
-        .filter(Boolean);
-    }
-    if (dayStops.length === 0) {
-      dayStops = bucket?.places || [];
-    }
-
-    // Filter out stops already covered by locked activities
-    const unlockedStops = dayStops.filter(
-      (stop) =>
-        !locked.some(
-          (l) =>
-            (stop.externalPlaceId && stop.externalPlaceId === l.placeId) ||
-            stop.name.toLowerCase() === String(l.title || "").toLowerCase()
-        )
+    const tips = new Map((aiDay?.stopTips || []).map((tip) => [tip.candidateId, tip.tip]));
+    const dayStops = (bucket?.places || []).map((stop) => ({
+      ...stop,
+      notes: stop.district ? null : tips.get(stop.candidateId) || null,
+    }));
+    const routeStops = [...locked, ...dayStops];
+    const closeTogether = routeStops.every((a) => routeStops.every((b) =>
+      (haversineDistanceKm(a.latitude, a.longitude, b.latitude, b.longitude) ?? Infinity) <= 1.4
+    ));
+    const hasLocalMode = (trip.transportModes || []).some((mode) =>
+      ["CAR", "MOTORCYCLE", "RENTAL_SCOOTER", "PUBLIC_TRANSPORT"].includes(mode)
     );
-
-    const optRoute = await optimizeClusterRoute([...locked, ...unlockedStops], {
-      transportModes: trip.transportModes,
+    const optRoute = await optimizeClusterRoute(routeStops, {
+      transportModes: closeTogether && !hasLocalMode ? ["WALKING"] : trip.transportModes,
+      preserveOrder: dayStops.some((stop) => stop.visitWindowStart != null || stop.openingHoursText),
+      deferPolyline: true,
       userId,
       tripId,
     });
+    routes.set(dayNum, optRoute);
 
-    const localDate = resolveDayLocalDate(trip.startDate, dayNum);
+    const localDate = resolveDayLocalDate(trip.localStartDate || trip.startDate, dayNum);
     const timeline = scheduleDayTimeline({
       dayNumber: dayNum,
       daysCount: trip.durationDays,
@@ -143,6 +156,8 @@ export async function runItineraryGeneration({
       timezone: enrichedTrip.timezone,
       stops: optRoute.orderedStops,
       trip: enrichedTrip,
+      travelBetween: optRoute.travelBetween,
+      mode: optRoute.mode,
     });
 
     const destShort = enrichedTrip.destinationCity || trip.destinationName.split(",")[0];
@@ -154,15 +169,12 @@ export async function runItineraryGeneration({
       date: new Date(`${localDate}T00:00:00Z`),
       localDate,
       timezone: enrichedTrip.timezone,
-      title: aiDay?.title || `Day ${dayNum}: Exploring ${destShort}`,
+      title: bucket?.title || aiDay?.title || `Exploring ${destShort}`,
       description:
-        aiDay?.description ||
-        `Structured ${trip.pace.toLowerCase()} schedule for ${destShort}.`,
+        bucket?.description || aiDay?.description ||
+        (dayStops.length ? `Plan your visits around ${dayStops.slice(0, 2).map((stop) => stop.name).join(" and ")}.` : null),
       activities: timeline.activities,
-      segments: optRoute.segments,
-      routeDistanceKm: optRoute.totalDistanceKm,
-      routeDurationMin: optRoute.totalDurationMin,
-      polyline: optRoute.polyline,
+      skipped: timeline.skipped,
       isOptimized: optRoute.changed,
       weatherSnapshot: matchedWeather,
     });
@@ -178,7 +190,16 @@ export async function runItineraryGeneration({
     candidates: fetched.candidates,
     stays: fetched.stays,
     transport: fetched.transport,
+    unchangedDays,
   });
+  for (const day of solved.days) {
+    const route = await routes.get(day.dayNumber).summarizeTimeline(day.activities);
+    day.segments = route.segments;
+    day.routeDistanceKm = route.totalDistanceKm;
+    day.routeDurationMin = route.totalDurationMin;
+    day.polyline = route.polyline;
+  }
+  if (await checkCancelled(jobId)) return { cancelled: true };
 
   const combinedWarnings = Array.from(
     new Set([
@@ -191,6 +212,9 @@ export async function runItineraryGeneration({
         (mv) => `Must-visit "${mv}" could not be matched automatically; add it manually if desired.`
       ),
       ...solved.alternatives,
+      ...builtDays.flatMap((day) => day.skipped.map((reason) => `Day ${day.dayNumber}: ${reason}`)),
+      ...builtDays.filter((day) => day.activities.filter((activity) => activity.candidateId || activity.isLocked).length < 2)
+        .map((day) => `Day ${day.dayNumber}: Few matching stops fit your settings. Flexible time can be filled with locally confirmed visits.`),
     ])
   );
 
@@ -198,13 +222,13 @@ export async function runItineraryGeneration({
     "Hotel rates and transport fares are planning estimates until verified on booking links.",
     fetched.candidates.some((c) => c.verificationStatus === "VERIFIED")
       ? "Attraction coordinates and source metadata verified against external places registry."
-      : "Attractions supplemented from curated destination guide due to unavailable live places API.",
+      : "Curated place information and planning allowances are subject to local confirmation.",
   ];
 
   const estimatedTotalMajor = solved.budgetSummary.estimatedTotalMinor / 100;
   const aiSummary = aiPersonalization.ok
     ? aiPersonalization.data.tripSummary
-    : `${trip.durationDays}-day verified & constraint-checked itinerary for ${trip.destinationName}.`;
+    : `${trip.durationDays}-day itinerary for ${trip.destinationName}, with scheduled visits, meal breaks and group cost estimates.`;
   const travelTips = aiPersonalization.ok
     ? aiPersonalization.data.travelTips
     : ["Confirm local opening hours directly on venue pages prior to departure."];
@@ -235,10 +259,21 @@ export async function runItineraryGeneration({
           travelTips,
           packingList,
           aiMetadata: {
+            ...(trip.aiMetadata || {}),
             provider: aiPersonalization.ok ? aiPersonalization.provider : "deterministic-planner",
             model: aiPersonalization.ok ? aiPersonalization.model : null,
             validationMetrics: solved.validation.metrics,
             budgetDisclaimer: solved.budgetSummary.disclaimer,
+            pricingInputs: {
+              stays: {
+                currency: fetched.stays?.currency || "INR",
+                results: (fetched.stays?.results || []).map(({ tier, estimatedNightlyRate }) => ({ tier, estimatedNightlyRate })),
+              },
+              transport: {
+                options: (fetched.transport?.options || []).filter((option) => option.mode !== "LOCAL_AUTO_CAB"),
+                usesFallbackDistance: fetched.transport?.usesFallbackDistance ?? true,
+              },
+            },
             generatedAt: new Date().toISOString(),
           },
         },
@@ -260,7 +295,7 @@ export async function runItineraryGeneration({
       const itineraryRecord = await tx.itinerary.upsert({
         where: { tripId },
         update: {
-          generationStatus: solved.validation.valid ? "VERIFIED" : "ESTIMATED",
+          generationStatus: "ESTIMATED",
           summary: aiSummary,
           warnings: combinedWarnings,
           assumptions,
@@ -268,7 +303,7 @@ export async function runItineraryGeneration({
         },
         create: {
           tripId,
-          generationStatus: solved.validation.valid ? "VERIFIED" : "ESTIMATED",
+          generationStatus: "ESTIMATED",
           summary: aiSummary,
           warnings: combinedWarnings,
           assumptions,
@@ -351,6 +386,17 @@ export async function runItineraryGeneration({
         }
 
         const createdActs = [];
+        for (const act of d.activities.filter((activity) => activity.isLocked && activity.id)) {
+          await tx.activity.update({
+            where: { id: act.id },
+            data: {
+              sortOrder: act.sortOrder,
+              distanceFromPrevKm: act.distanceFromPrevKm ?? null,
+              travelTimeFromPrevMin: act.travelTimeFromPrevMin ?? null,
+            },
+          });
+          createdActs.push({ tempKey: act.id, id: act.id });
+        }
         const unlockedToCreate = d.activities.filter((a) => !a.isLocked || !a.id);
         for (const act of unlockedToCreate) {
           const created = await tx.activity.create({
@@ -415,7 +461,7 @@ export async function runItineraryGeneration({
       }
 
       // Persist stay & outbound/return planning estimates when full regeneration ran and none saved yet
-      if (!targetDayNumber && trip.includesAccommodation !== false && fetched.stays?.results?.length) {
+      if (!targetDayNumber && solved.budgetSummary.nights > 0 && trip.includesAccommodation !== false && fetched.stays?.results?.length) {
         const existingStayCount = await tx.accommodation.count({ where: { tripId } });
         if (existingStayCount === 0) {
           const chosenStay =

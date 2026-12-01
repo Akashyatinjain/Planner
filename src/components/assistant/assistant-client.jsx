@@ -37,11 +37,11 @@ import { formatMoney } from "@/lib/money";
 
 const SUGGESTED_PROMPTS = [
   "Reduce my budget by 2000",
-  "Validate my itinerary for conflicts",
+  "Plan a 5-day Himachal trip",
   "Find nearby local food restaurants",
   "Optimize Day 1 route",
   "Check weather or India travel advisories",
-  "Suggest what to pack",
+  "Validate my itinerary for conflicts",
 ];
 
 export function AssistantClient({
@@ -184,16 +184,18 @@ export function AssistantClient({
 
   return (
     <div className="mx-auto flex min-h-[calc(100dvh-13.5rem)] max-w-5xl flex-col gap-4 md:h-[calc(100dvh-10rem)]">
-      {/* Top Bar */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-border/80 bg-card p-3.5 shadow-soft sm:p-4 lg:flex-row lg:items-center lg:justify-between">
+      {/* Top Bar — Safar Sathi Heritage Companion */}
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card bg-atlas-grid p-3.5 shadow-soft sm:p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-accent/40 bg-primary/12 text-primary">
             <Bot className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <h1 className="font-display text-lg font-bold">AI Travel Assistant</h1>
+            <h1 className="font-editorial text-xl font-bold">
+              Safar Sathi <span className="font-hindi text-base font-normal text-primary">· सफ़र साथी</span>
+            </h1>
             <p className="text-xs text-muted-foreground">
-              Tool-verified trip edits with full cost, route &amp; constraint diff preview before saving.
+              Your digital travel companion — previews every route, ₹ budget &amp; conflict diff before saving.
             </p>
           </div>
         </div>
@@ -245,12 +247,13 @@ export function AssistantClient({
         <CardContent className="space-y-4 p-5">
           {messages.length === 0 ? (
             <div className="flex flex-col items-center justify-center space-y-4 py-12 text-center">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-primary dark:bg-emerald-950/60">
+              <div className="flex h-14 w-14 items-center justify-center rounded-xl border border-accent/40 bg-primary/12 text-primary">
                 <Sparkles className="h-7 w-7" />
               </div>
               <div className="max-w-md space-y-1">
-                <h2 className="font-display text-xl font-semibold">
-                  How can I refine your itinerary?
+                <p className="font-hindi text-xs text-primary">सफ़र साथी · Travel Companion</p>
+                <h2 className="font-editorial text-2xl font-bold">
+                  How can I refine your journey?
                 </h2>
                 <p className="text-sm text-muted-foreground">
                   {selectedTrip
@@ -283,7 +286,7 @@ export function AssistantClient({
                   className={`flex gap-3 ${msg.role === "USER" ? "justify-end" : "justify-start"}`}
                 >
                   {msg.role === "ASSISTANT" && (
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-white">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
                       <Bot className="h-4 w-4" />
                     </div>
                   )}
@@ -291,7 +294,7 @@ export function AssistantClient({
                   <div
                     className={`max-w-2xl space-y-3 rounded-2xl px-4 py-3 text-sm ${
                       msg.role === "USER"
-                        ? "bg-primary text-white"
+                        ? "bg-primary text-primary-foreground"
                         : "border border-border bg-background text-foreground"
                     }`}
                   >
@@ -311,7 +314,7 @@ export function AssistantClient({
                     </div>
 
                     {proposal && (
-                      <div className="space-y-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs dark:border-emerald-900 dark:bg-emerald-950/40">
+                      <div className="space-y-2.5 rounded-xl border border-accent/55 bg-muted/45 p-3.5 text-xs">
                         <div className="font-semibold text-foreground">
                           Proposed Change: {proposal.summary}
                         </div>

@@ -6,6 +6,7 @@ import { MapPin, Calendar, Users, Wallet, Sparkles, ArrowRight } from "lucide-re
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { GlassPanel } from "@/components/heritage/glass-panel";
 
 export function HeroTripPlanner() {
   const router = useRouter();
@@ -35,130 +36,149 @@ export function HeroTripPlanner() {
   }
 
   return (
-    <form
-      onSubmit={handleGenerate}
-      className="rounded-3xl border border-white/20 bg-card/95 p-4 shadow-elevated backdrop-blur-xl sm:p-6"
-    >
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
-        <span className="flex items-center gap-2 font-display text-sm font-semibold text-foreground">
-          <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <Sparkles className="h-3.5 w-3.5" />
+    <GlassPanel className="p-4 sm:p-6">
+      <form onSubmit={handleGenerate}>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
+          <span className="flex items-center gap-2 font-editorial text-base font-bold text-foreground">
+            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-primary/15 text-primary">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+            यात्रा योजना · Instant Journey Planner
           </span>
-          Quick Trip Builder
-        </span>
-        <span className="text-xs text-muted-foreground">
-          Pre-fills our 8-step planner with coordinates &amp; budgets
-        </span>
-      </div>
-
-      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-12">
-        <div className="space-y-1.5 lg:col-span-3">
-          <Label htmlFor="hero-origin" className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <MapPin className="h-3.5 w-3.5 text-primary" />
-            Starting location
-          </Label>
-          <Input
-            id="hero-origin"
-            placeholder="e.g. Mumbai"
-            value={origin}
-            onChange={(e) => setOrigin(e.target.value)}
-            required
-          />
+          <span className="text-xs text-muted-foreground">
+            Opens the guided wizard with route estimates &amp; ₹ budgeting
+          </span>
         </div>
 
-        <div className="space-y-1.5 lg:col-span-3">
-          <Label htmlFor="hero-destination" className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <MapPin className="h-3.5 w-3.5 text-secondary" />
-            Destination
-          </Label>
-          <Input
-            id="hero-destination"
-            placeholder="e.g. Manali or Kyoto"
-            value={destination}
-            onChange={(e) => setDestination(e.target.value)}
-            required
-          />
-        </div>
-
-        <div className="grid grid-cols-1 gap-2.5 min-[440px]:grid-cols-2 sm:col-span-2 lg:col-span-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="hero-start" className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Calendar className="h-3.5 w-3.5 text-primary" />
-              Departure
+        <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-12">
+          <div className="space-y-1.5 lg:col-span-3">
+            <Label
+              htmlFor="hero-origin"
+              className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+            >
+              <MapPin className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              Starting location
             </Label>
             <Input
-              id="hero-start"
-              type="date"
-              value={startDate}
-              min={today.toISOString().split("T")[0]}
-              onChange={(e) => setStartDate(e.target.value)}
+              id="hero-origin"
+              placeholder="e.g. Mumbai or Delhi"
+              value={origin}
+              onChange={(e) => setOrigin(e.target.value)}
+              className="bg-card/90"
               required
             />
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="hero-end" className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Calendar className="h-3.5 w-3.5 text-primary" />
-              Return
+          <div className="space-y-1.5 lg:col-span-3">
+            <Label
+              htmlFor="hero-destination"
+              className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+            >
+              <MapPin className="h-3.5 w-3.5 text-secondary" aria-hidden="true" />
+              Destination
             </Label>
             <Input
-              id="hero-end"
-              type="date"
-              value={endDate}
-              min={startDate}
-              onChange={(e) => setEndDate(e.target.value)}
+              id="hero-destination"
+              placeholder="e.g. Jaipur, Manali or Munnar"
+              value={destination}
+              onChange={(e) => setDestination(e.target.value)}
+              className="bg-card/90"
               required
             />
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 min-[440px]:grid-cols-2 sm:col-span-2 lg:col-span-3">
+            <div className="space-y-1.5">
+              <Label
+                htmlFor="hero-start"
+                className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+              >
+                <Calendar className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                Departure
+              </Label>
+              <Input
+                id="hero-start"
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="bg-card/90"
+                required
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label
+                htmlFor="hero-end"
+                className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+              >
+                <Calendar className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                Return
+              </Label>
+              <Input
+                id="hero-end"
+                type="date"
+                min={startDate}
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="bg-card/90"
+                required
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 min-[440px]:grid-cols-2 sm:col-span-2 lg:col-span-3">
+            <div className="space-y-1.5">
+              <Label
+                htmlFor="hero-travellers"
+                className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+              >
+                <Users className="h-3.5 w-3.5 text-secondary" aria-hidden="true" />
+                Travellers
+              </Label>
+              <Input
+                id="hero-travellers"
+                type="number"
+                min="1"
+                max="20"
+                value={travellers}
+                onChange={(e) => setTravellers(e.target.value)}
+                className="bg-card/90"
+                required
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label
+                htmlFor="hero-budget"
+                className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+              >
+                <Wallet className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+                Budget (INR ₹)
+              </Label>
+              <Input
+                id="hero-budget"
+                type="number"
+                min="1000"
+                step="500"
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+                className="bg-card/90"
+                required
+              />
+            </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5 sm:col-span-1 lg:col-span-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="hero-travellers" className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
-              <Users className="h-3.5 w-3.5 text-primary" />
-              Travellers
-            </Label>
-            <Input
-              id="hero-travellers"
-              type="number"
-              min="1"
-              max="30"
-              value={travellers}
-              onChange={(e) => setTravellers(e.target.value)}
-              className="tabular-nums"
-              required
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="hero-budget" className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
-              <Wallet className="h-3.5 w-3.5 text-amber-500" />
-              Budget (₹)
-            </Label>
-            <Input
-              id="hero-budget"
-              type="number"
-              min="1000"
-              step="500"
-              value={budget}
-              onChange={(e) => setBudget(e.target.value)}
-              className="tabular-nums"
-              required
-            />
-          </div>
+        <div className="mt-4 flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">
+          <p className="text-xs text-muted-foreground">
+            Verified places · Honest estimates · Indian rail, hill &amp; coastal route support
+          </p>
+          <Button type="submit" size="lg" className="w-full gap-2 px-6 sm:w-auto">
+            Generate My Trip
+            <ArrowRight className="h-4 w-4" />
+          </Button>
         </div>
-      </div>
-
-      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-xs text-muted-foreground">
-          Includes weather checks, 2-opt route ordering, and group budget splits.
-        </p>
-        <Button type="submit" size="lg" className="w-full gap-2 sm:w-auto">
-          <Sparkles className="h-4 w-4" />
-          Generate My Trip
-          <ArrowRight className="h-4 w-4" />
-        </Button>
-      </div>
-    </form>
+      </form>
+    </GlassPanel>
   );
 }

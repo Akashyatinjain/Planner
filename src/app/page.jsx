@@ -4,20 +4,27 @@ import {
   Compass,
   Route,
   Wallet,
-  Users,
   Sparkles,
   CalendarCheck,
-  ShieldCheck,
-  MapPin,
-  Receipt,
-  CheckCircle2,
+  Mountain,
+  Waves,
+  Landmark,
+  Flame,
+  Tent,
+  Car,
+  Trees,
+  Utensils,
+  Sun,
+  Gem,
+  Train,
+  Users,
 } from "lucide-react";
 import { PublicNavbar } from "@/components/layout/public-navbar";
 import { PublicFooter } from "@/components/layout/public-footer";
 import { HeroTripPlanner } from "@/components/landing/hero-trip-planner";
 import { ItineraryDemo } from "@/components/landing/itinerary-demo";
+import { TravelPostcard } from "@/components/heritage/travel-postcard";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import {
   Accordion,
   AccordionContent,
@@ -29,131 +36,142 @@ import { formatMoney } from "@/lib/money";
 
 export const dynamic = "force-dynamic";
 
+const EXPERIENCES = [
+  { label: "Mountains", subtitle: "Himalayas & Ghats", icon: Mountain, query: "Mountains" },
+  { label: "Beaches", subtitle: "Konkan & Goa", icon: Waves, query: "Beaches" },
+  { label: "Heritage", subtitle: "Forts & Havelis", icon: Landmark, query: "Heritage" },
+  { label: "Spiritual journeys", subtitle: "Ghats & Temples", icon: Flame, query: "Spiritual journeys" },
+  { label: "Adventure", subtitle: "Passes & Trails", icon: Tent, query: "Adventure" },
+  { label: "Road trips", subtitle: "Highways & Bends", icon: Car, query: "Road trips" },
+  { label: "Wildlife", subtitle: "Groves & Reserves", icon: Trees, query: "Wildlife" },
+  { label: "Food trails", subtitle: "Regional Thalis", icon: Utensils, query: "Food trails" },
+  { label: "Festivals", subtitle: "Crafts & Melas", icon: Sun, query: "Culture" },
+  { label: "Hidden gems", subtitle: "Quiet Villages", icon: Gem, query: "Hidden gems" },
+];
+
 const HOW_IT_WORKS = [
   {
     step: "01",
-    title: "Capture your trip constraints",
+    hindi: "यात्रा रूपरेखा",
+    title: "Capture your journey constraints",
     description:
-      "Set starting city, destination coordinates, dates, traveller count, pace, dietary needs, and total or per-person budget in the 8-step wizard.",
+      "Set origin, region, dates, pace, dietary preferences (Vegetarian, Jain, Halal), and ₹ budget across a 5-step guided journal.",
   },
   {
     step: "02",
-    title: "Ground in real place & weather data",
+    hindi: "सत्यापित मार्ग",
+    title: "Ground in real place coordinates & seasons",
     description:
-      "Fetch verified places via Geoapify and forecasts via OpenWeather, then generate a structured itinerary via Gemini or OpenAI with Zod validation.",
+      "Cross-reference real place data, monsoon/permit advisories, and mountain hill-road speeds rather than relying on unverified claims.",
   },
   {
     step: "03",
-    title: "Optimize routes collaboratively",
+    hindi: "साझा सफ़र",
+    title: "Optimize routes & plan together",
     description:
-      "Run Nearest-Neighbor + 2-opt route optimization to trim travel time, drag-and-drop stops, lock must-dos, and vote with friends live.",
+      "Refine daily rail & road sequences with Nearest-Neighbor + 2-opt routing, lock favourite stops, and collaborate live with friends.",
   },
   {
     step: "04",
-    title: "Track expenses & settle splits",
+    hindi: "लेखा-जोखा",
+    title: "Track ₹ expenses to the last paisa",
     description:
-      "Log receipts across currencies, monitor category budgets with decimal precision, and compute minimal group settlement transfers.",
+      "Manage category envelopes, split shared fares cleanly with integer minor-unit precision, and settle balances clearly.",
   },
 ];
 
 const FAQS = [
   {
-    q: "How does TripCraft AI prevent invented hotel prices or opening hours?",
-    a: "Every generated activity carries an explicit verification status (Verified, Estimated, or Unavailable) and source basis. TripCraft AI grounds destinations using Geoapify and OpenWeather rather than presenting unverified AI estimates as live ticket bookings.",
+    q: "Does TripCraft AI invent hotel tariffs, ticket prices, or train availability?",
+    a: "No. Every destination card, itinerary stop, stay band, and transport corridor distinguishes verified venue details from curated estimates using explicit status badges (Verified, Estimated, or Unavailable).",
   },
   {
-    q: "Which AI models power itinerary generation and the travel assistant?",
-    a: "The AI service layer is provider-agnostic and supports both Google Gemini and OpenAI via server-side environment configuration, with strict Zod validation before any itinerary data is saved.",
+    q: "What makes Safar Sathi AI different from a generic chatbot?",
+    a: "Safar Sathi runs verified server tools—checking real itinerary timings, route distances, weather horizons, and regional Indian advisories—and shows you a complete cost/route diff before saving any change.",
   },
   {
-    q: "Can friends collaborate on the same itinerary and split shared bills?",
-    a: "Yes. Owners can invite editors or viewers via expiring links or email, edit activities concurrently with real-time Ably sync, vote on places, and split expenses equally, by exact amount, percentage, or shares.",
+    q: "Can friends collaborate and split trip expenses in INR or other currencies?",
+    a: "Yes. Invite editors or viewers with expiring cryptographic links, keep shared notes and packing checklists synced, log multi-currency bills, and settle debts cleanly.",
   },
   {
-    q: "How does route optimization work?",
-    a: "TripCraft AI computes travel distance and duration matrices via OpenRouteService (with a clearly labelled Haversine fallback when offline), builds an initial tour via Nearest Neighbor, and refines it with 2-opt while respecting locked activities and time windows.",
+    q: "How does route optimization handle hill stations and coastal roads?",
+    a: "Mountain corridors (such as Himachal, Uttarakhand, Ladakh, and Sikkim) automatically apply conservative average road speeds and extra transfer buffers alongside 2-opt stop ordering.",
   },
   {
-    q: "Can I export my itinerary or personal data?",
-    a: "You can download itineraries as PDF or calendar (.ics) files, share revocable read-only itinerary links, export trip expenses as CSV/PDF, and export your full account archive as JSON.",
-  },
-];
-
-const SPOTLIGHTS = [
-  {
-    title: "Himalayan Mountain Passes",
-    region: "Manali • Rishikesh",
-    note: "Cedar forest trails, alpine passes, and crisp autumn visibility.",
-    image:
-      "https://images.unsplash.com/photo-1626621341517-bbf3d9990a23?auto=format&fit=crop&w=900&q=80",
-    href: "/explore?category=Mountains",
-  },
-  {
-    title: "Heritage Cities & Palaces",
-    region: "Jaipur • Udaipur",
-    note: "Sandstone forts, lakeside havelis, and vibrant artisan bazaars.",
-    image:
-      "https://images.unsplash.com/photo-1477587458883-47145ed94245?auto=format&fit=crop&w=900&q=80",
-    href: "/explore?category=History",
-  },
-  {
-    title: "Cultural Rail Journeys",
-    region: "Kyoto • Lisbon",
-    note: "Walkable historic quarters, temple trails, and culinary markets.",
-    image:
-      "https://images.unsplash.com/photo-1493976040374-85c8e12f0c0e?auto=format&fit=crop&w=900&q=80",
-    href: "/explore?category=Culture",
-  },
-  {
-    title: "Coastal & Island Escapes",
-    region: "Goa • Bali",
-    note: "Quiet coves, spice estates, and relaxed golden-hour itineraries.",
-    image:
-      "https://images.unsplash.com/photo-1537996194471-e657df975ab4?auto=format&fit=crop&w=900&q=80",
-    href: "/explore?category=Beaches",
+    q: "Can I export my travel diary offline?",
+    a: "You can export itineraries cleanly as printable PDFs, calendar schedules (.ics), CSV sheets, or read-only revocable shared journey links.",
   },
 ];
 
 export default async function LandingPage() {
   const allDestinations = await getDestinationsSafe();
-  const popularDestinations = allDestinations.slice(0, 6);
+  const indianPostcards = allDestinations.filter((d) => d.isIndian).slice(0, 8);
+  const featuredPostcards =
+    indianPostcards.length > 0 ? indianPostcards : allDestinations.slice(0, 6);
 
   return (
     <div className="flex min-h-screen flex-col">
       <PublicNavbar />
 
-      <main className="flex-1">
-        {/* Hero Section */}
-        <section className="relative overflow-hidden border-b border-border bg-slate-950">
+      <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none">
+        {/* Cinematic Full-Viewport Indian Heritage Hero */}
+        <section className="relative overflow-hidden border-b border-border bg-[#293B59]">
           <img
-            src="https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1800&q=80"
-            alt="Mountain ridges under morning sunlight"
-            className="absolute inset-0 h-full w-full object-cover opacity-45"
+            src="/illustrations/hero/india-heritage-hero.webp"
+            alt="Vintage gouache sunset over Rajasthani fortress ramparts, arched railway bridge, and mountain highway"
+            className="animate-hero-drift absolute inset-0 h-full w-full object-cover opacity-85"
           />
-          <div className="absolute inset-0 bg-gradient-to-br from-slate-950/95 via-slate-950/70 to-emerald-950/45" />
+          <div
+            className="absolute inset-0 bg-gradient-to-t from-[#181B18]/92 via-[#29241F]/48 to-[#293B59]/45"
+            aria-hidden="true"
+          />
 
-          <div className="container relative z-10 py-12 sm:py-20 lg:py-24">
-            <div className="grid gap-8 lg:grid-cols-12 lg:items-end">
-              <div className="space-y-5 text-white lg:col-span-8">
-                <div className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-950/70 px-3.5 py-1 text-xs font-medium text-emerald-200 backdrop-blur-xs">
-                  <Compass className="h-3.5 w-3.5 text-emerald-400" />
-                  Dream. Plan. Explore.
+          <div className="container relative z-10 flex min-h-[calc(100svh-4rem)] flex-col justify-between gap-8 py-10 sm:py-14 lg:py-16">
+            <div className="grid gap-6 pt-2 lg:grid-cols-12 lg:items-end">
+              <div className="animate-gentle-rise space-y-4 text-[#FFF9EF] lg:col-span-8">
+                <div className="inline-flex items-center gap-2 rounded-full border border-[#C69B50]/45 bg-[#29241F]/65 px-3.5 py-1 text-xs font-medium text-[#F5EBDD] backdrop-blur-xs">
+                  <Compass className="h-3.5 w-3.5 text-[#C69B50]" aria-hidden="true" />
+                  <span>सफ़र — Digital Indian Travel Journal</span>
                 </div>
-                <h1 className="font-display text-[clamp(2.1rem,5vw,3.9rem)] font-bold leading-[1.08] tracking-tight">
-                  Your Next Adventure Starts Here.
+
+                <h1 className="space-y-1.5">
+                  <span className="block font-hindi text-[clamp(2.3rem,5.8vw,4.6rem)] font-normal leading-[1.06] tracking-normal text-[#FFF9EF] drop-shadow-sm">
+                    चलो, भारत घूमते हैं।
+                  </span>
+                  <span className="block font-editorial text-[clamp(1.6rem,3.4vw,2.75rem)] font-semibold leading-tight text-[#F5EBDD]">
+                    India, one journey at a time.
+                  </span>
                 </h1>
-                <p className="max-w-2xl text-sm leading-relaxed text-slate-200 sm:text-lg">
-                  Plan smarter, travel better. Create personalized AI-powered itineraries, manage
-                  your budget and explore the world with confidence.
+
+                <p className="max-w-2xl text-sm leading-relaxed text-[#F5EBDD]/90 sm:text-base">
+                  Discover extraordinary regions, craft grounded day-by-day diaries, optimize
+                  scenic rail &amp; road routes, and track every rupee together cleanly.
                 </p>
+
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <Button asChild size="lg" className="gap-2 px-6">
+                    <Link href="/trips/new">
+                      Plan My Journey
+                      <ArrowRight className="h-4 w-4" />
+                    </Link>
+                  </Button>
+                  <Button
+                    asChild
+                    size="lg"
+                    variant="outline"
+                    className="border-[#F5EBDD]/40 bg-[#29241F]/55 text-[#FFF9EF] hover:bg-[#29241F]/80 hover:text-[#FFF9EF]"
+                  >
+                    <Link href="/explore">Explore India</Link>
+                  </Button>
+                </div>
               </div>
 
-              <div className="flex flex-wrap gap-2 text-xs text-emerald-100 lg:col-span-4 lg:justify-end">
-                {["Geoapify Grounded", "2-Opt Routes", "Decimal Budgets", "Ably Live Sync"].map(
+              <div className="flex flex-wrap gap-2 text-xs text-[#F5EBDD] lg:col-span-4 lg:justify-end">
+                {["Honest Place Grounding", "2-Opt Routes", "Minor-Unit ₹ Budgets", "Safar Sathi AI"].map(
                   (pill) => (
                     <span
                       key={pill}
-                      className="rounded-full border border-white/15 bg-white/10 px-3 py-1 backdrop-blur-xs"
+                      className="rounded-full border border-[#F5EBDD]/20 bg-[#29241F]/60 px-3 py-1 backdrop-blur-xs"
                     >
                       {pill}
                     </span>
@@ -162,112 +180,164 @@ export default async function LandingPage() {
               </div>
             </div>
 
-            <div className="mt-8 sm:mt-10">
+            <div className="w-full">
               <HeroTripPlanner />
             </div>
           </div>
         </section>
 
-        {/* Popular Destinations */}
+        {/* Illustrated Destination Postcards */}
         <section className="container py-14 sm:py-20">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div className="space-y-1.5">
-              <p className="text-xs font-semibold uppercase tracking-wider text-primary">
-                Curated Discovery
+              <p className="font-hindi text-sm text-primary">
+                दर्शनीय भारत · Regional Stories
               </p>
-              <h2 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">
-                Popular Destinations
+              <h2 className="font-editorial text-3xl font-bold tracking-tight sm:text-4xl">
+                Curated Heritage Postcards
               </h2>
-              <p className="max-w-xl text-sm text-muted-foreground">
-                Explore curated guides with daily cost bands, seasonal timing, and one-click trip
-                pre-filling.
+              <p className="max-w-2xl text-sm text-muted-foreground sm:text-base">
+                Hand-painted regional postcards pairing vintage Indian craft with honest daily
+                budget estimates and seasonal timing.
               </p>
             </div>
             <Button variant="outline" asChild className="w-full gap-1.5 sm:w-fit">
               <Link href="/explore">
-                Explore all destinations <ArrowRight className="h-4 w-4" />
+                View all regions <ArrowRight className="h-4 w-4" />
               </Link>
             </Button>
           </div>
 
-          <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {popularDestinations.map((dest) => (
-              <Link
-                key={dest.slug}
-                href={`/destinations/${dest.slug}`}
-                className="group flex flex-col overflow-hidden rounded-2xl border border-border/80 bg-card shadow-soft transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-elevated"
-              >
-                <div className="relative aspect-[16/10] overflow-hidden bg-muted">
-                  <img
-                    src={dest.coverImage}
-                    alt={`${dest.name}, ${dest.country}`}
-                    className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent" />
-                  <div className="absolute left-3 top-3 flex gap-1.5">
-                    <Badge className="bg-slate-950/75 text-white backdrop-blur-xs">
-                      {dest.country}
-                    </Badge>
+          <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {featuredPostcards.map((dest) => (
+              <Link key={dest.slug} href={`/destinations/${dest.slug}`} className="block h-full">
+                <TravelPostcard
+                  imageSrc={dest.coverImage}
+                  imageAlt={`${dest.name} — vintage Indian gouache illustration`}
+                  regionLabel={dest.state || dest.country}
+                  badgeText={dest.recommendedDays ? `${dest.recommendedDays}D Est.` : "Postcard"}
+                  className="h-full"
+                >
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
+                    {dest.regionSubtitle || `${dest.name} · ${dest.country}`}
+                  </p>
+                  <h3 className="mt-1 font-editorial text-xl font-bold text-foreground group-hover:text-primary">
+                    {dest.name}
+                  </h3>
+                  <p className="mt-1.5 line-clamp-2 flex-1 text-xs leading-relaxed text-muted-foreground">
+                    {dest.summary}
+                  </p>
+                  <div className="mt-4 flex items-center justify-between border-t border-dashed border-border pt-3 text-xs">
+                    <span className="text-muted-foreground">{dest.bestSeason}</span>
+                    <span className="font-semibold tabular-nums text-foreground">
+                      ~{formatMoney(dest.avgDailyCostMid, dest.currency)}/day
+                    </span>
                   </div>
-                  <div className="absolute bottom-3 right-3 rounded-full bg-card/95 px-2.5 py-1 text-xs font-semibold tabular-nums text-primary shadow-xs">
-                    ~{formatMoney(dest.avgDailyCostMid, dest.currency)}/day
-                  </div>
-                </div>
-                <div className="flex flex-1 flex-col justify-between space-y-3 p-5">
-                  <div className="space-y-1.5">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <h3 className="font-display text-lg font-semibold group-hover:text-primary">
-                        {dest.name}
-                      </h3>
-                      <span className="text-xs text-muted-foreground">
-                        {dest.recommendedDays} days
-                      </span>
-                    </div>
-                    <p className="text-xs text-muted-foreground">Best: {dest.bestSeason}</p>
-                    <p className="line-clamp-2 pt-0.5 text-sm leading-relaxed text-muted-foreground">
-                      {dest.summary}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 border-t border-border/60 pt-3">
-                    {(dest.categories || []).slice(0, 3).map((cat) => (
-                      <Badge key={cat} variant="muted" className="text-[11px]">
-                        {cat}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
+                </TravelPostcard>
               </Link>
             ))}
+          </div>
+        </section>
+
+        {/* Explore by Experience (Block-Print Textured Section) */}
+        <section className="border-y border-border bg-block-print py-14 sm:py-20">
+          <div className="container">
+            <div className="mx-auto max-w-2xl space-y-2 text-center">
+              <p className="font-hindi text-sm text-primary">अन्वेषण · Travel Moods</p>
+              <h2 className="font-editorial text-3xl font-bold tracking-tight sm:text-4xl">
+                Explore India by Experience
+              </h2>
+              <p className="text-sm text-muted-foreground sm:text-base">
+                Filter curated itineraries across ten distinctly Indian travel rhythms.
+              </p>
+            </div>
+
+            <div className="mt-8 grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-5">
+              {EXPERIENCES.map((exp) => {
+                const Icon = exp.icon;
+                return (
+                  <Link
+                    key={exp.label}
+                    href={`/explore?category=${encodeURIComponent(exp.query)}`}
+                    className="group flex flex-col items-start gap-2.5 rounded-xl border border-border bg-card p-4 shadow-soft transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-elevated"
+                  >
+                    <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-accent/35 bg-primary/10 text-primary transition-colors group-hover:bg-primary group-hover:text-primary-foreground">
+                      <Icon className="h-5 w-5" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <h3 className="font-editorial text-base font-bold text-foreground">
+                        {exp.label}
+                      </h3>
+                      <p className="text-xs text-muted-foreground">{exp.subtitle}</p>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* Railway-Inspired Travel Diary Showcase */}
+        <section className="container py-14 sm:py-20">
+          <div className="grid gap-10 lg:grid-cols-12 lg:items-center">
+            <div className="space-y-4 lg:col-span-5">
+              <p className="font-hindi text-sm text-primary">सफ़रनामा · The Route Diary</p>
+              <h2 className="font-editorial text-3xl font-bold tracking-tight sm:text-4xl">
+                Every stop connected like a classic Indian railway map.
+              </h2>
+              <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
+                Switch between curated regional day timelines below. Verified venues, transparent
+                daily budgets in ₹, and realistic inter-stop travel estimates work together
+                seamlessly.
+              </p>
+              <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
+                <img
+                  src="/illustrations/transport/indian-railway.webp"
+                  alt="Vintage Indian mountain steam train crossing stone arched bridge — gouache illustration"
+                  className="aspect-[16/9] w-full object-cover"
+                />
+                <div className="flex items-center justify-between px-4 py-2.5 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1.5 font-medium text-foreground">
+                    <Train className="h-3.5 w-3.5 text-primary" /> Vintage Hill Rail Artwork
+                  </span>
+                  <span>Multi-mode &amp; 2-Opt Routing</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-7">
+              <ItineraryDemo />
+            </div>
           </div>
         </section>
 
         {/* How It Works */}
         <section id="how-it-works" className="border-y border-border bg-card py-14 sm:py-20">
           <div className="container">
-            <div className="max-w-2xl">
-              <p className="text-xs font-semibold uppercase tracking-wider text-primary">
-                End-to-End Workflow
-              </p>
-              <h2 className="mt-1 font-display text-2xl font-bold tracking-tight sm:text-3xl">
-                How TripCraft AI works
+            <div className="mx-auto max-w-2xl space-y-2 text-center">
+              <p className="font-hindi text-sm text-primary">सफ़र — The Journey</p>
+              <h2 className="font-editorial text-3xl font-bold tracking-tight sm:text-4xl">
+                From rough notes to a stitched journey diary
               </h2>
-              <p className="mt-2 text-sm text-muted-foreground">
-                Real travel engineering behind every day plan—not just a generic chat prompt.
-              </p>
             </div>
 
             <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
               {HOW_IT_WORKS.map((item) => (
                 <div
                   key={item.step}
-                  className="relative flex flex-col justify-between rounded-2xl border border-border/80 bg-background p-6 transition-colors hover:border-primary/40"
+                  className="flex flex-col justify-between rounded-xl border border-border bg-background/60 p-5 shadow-soft"
                 >
                   <div>
-                    <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 font-display text-sm font-bold text-primary">
-                      {item.step}
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-xs font-bold tracking-widest text-primary">
+                        STAGE {item.step}
+                      </span>
+                      <span className="font-hindi text-xs text-accent">{item.hindi}</span>
                     </div>
-                    <h3 className="mt-4 font-display text-lg font-semibold">{item.title}</h3>
-                    <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                    <h3 className="mt-3 font-editorial text-xl font-bold text-foreground">
+                      {item.title}
+                    </h3>
+                    <p className="mt-2 text-xs leading-relaxed text-muted-foreground sm:text-sm">
                       {item.description}
                     </p>
                   </div>
@@ -277,205 +347,105 @@ export default async function LandingPage() {
           </div>
         </section>
 
-        {/* AI Itinerary Demonstration */}
-        <section className="container py-14 sm:py-20">
-          <div className="grid items-center gap-8 lg:grid-cols-12 lg:gap-12">
-            <div className="space-y-4 lg:col-span-5">
-              <Badge variant="secondary" className="gap-1.5">
-                <Sparkles className="h-3.5 w-3.5" />
-                Structured AI Pipeline
-              </Badge>
-              <h2 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">
-                Day-wise itineraries with transparent cost &amp; place verification
-              </h2>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                Switch between sample trip styles to inspect how TripCraft AI organizes morning,
-                afternoon, and evening blocks, tracks travel time, and labels verified vs. estimated
-                costs.
-              </p>
-              <ul className="space-y-2.5 pt-1 text-sm text-foreground">
-                <li className="flex items-start gap-2.5">
-                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                  <span>Zod-validated JSON pipeline before database persistence</span>
-                </li>
-                <li className="flex items-start gap-2.5">
-                  <CalendarCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                  <span>Time-overlap conflict detection and realistic pace limits</span>
-                </li>
-                <li className="flex items-start gap-2.5">
-                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                  <span>Coordinates grounded via Geoapify &amp; weather forecasts</span>
-                </li>
-              </ul>
-            </div>
-            <div className="lg:col-span-7">
-              <ItineraryDemo />
-            </div>
-          </div>
-        </section>
-
-        {/* Asymmetric Feature Pillars */}
-        <section className="border-y border-border bg-card py-14 sm:py-20">
-          <div className="container">
-            <div className="grid gap-6 lg:grid-cols-12">
-              {/* Primary Budget Pillar (7 cols) */}
-              <div className="flex flex-col justify-between rounded-3xl border border-border/80 bg-background p-6 sm:p-8 lg:col-span-7">
-                <div className="space-y-4">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-primary dark:bg-emerald-950/60">
-                    <Wallet className="h-5 w-5" />
-                  </div>
-                  <h3 className="font-display text-2xl font-bold">
-                    Decimal-Safe Budget &amp; Expense Splitting
-                  </h3>
-                  <p className="max-w-xl text-sm leading-relaxed text-muted-foreground">
-                    Allocate budgets across 9 travel categories, upload receipts, convert foreign
-                    currencies with stored exchange rates, and settle group tabs with minimal
-                    transfers.
-                  </p>
-                </div>
-
-                <div className="mt-6 grid gap-3 sm:grid-cols-2">
-                  <div className="rounded-2xl border border-border bg-card p-4 text-xs space-y-1.5">
-                    <div className="flex items-center justify-between font-semibold">
-                      <span className="flex items-center gap-1.5">
-                        <Receipt className="h-3.5 w-3.5 text-primary" />
-                        4 Split Methods
-                      </span>
-                      <span className="text-success">Decimal exact</span>
-                    </div>
-                    <p className="text-muted-foreground">
-                      Equal, Exact Amount, Percentage, and Share-based participant splits.
-                    </p>
-                  </div>
-                  <div className="rounded-2xl border border-border bg-card p-4 text-xs space-y-1.5">
-                    <div className="font-semibold text-foreground">Greedy Settlement Matching</div>
-                    <p className="text-muted-foreground">
-                      Matches largest debtor with largest creditor to minimize reimbursements.
+        {/* Core Platform Capabilities Strip */}
+        <section className="container py-14 sm:py-16">
+          <div className="grid gap-5 md:grid-cols-3">
+            {[
+              {
+                icon: Route,
+                title: "2-Opt & Terrain-Aware Routing",
+                desc: "Orders stops spatially around your locked favourites with explicit hill-terrain buffers.",
+              },
+              {
+                icon: Wallet,
+                title: "Indian Rupee ₹ Expense Journal",
+                desc: "Penny-exact splits across family or friends with transparent settlement recommendations.",
+              },
+              {
+                icon: Users,
+                title: "Safar Sathi & Group Notes",
+                desc: "Collaborate via expiring invite links and confirm assistant diffs before anything changes.",
+              },
+            ].map((feat) => {
+              const Icon = feat.icon;
+              return (
+                <div
+                  key={feat.title}
+                  className="flex items-start gap-3.5 rounded-xl border border-border bg-card p-5 shadow-soft"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-secondary/10 text-secondary">
+                    <Icon className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h3 className="font-editorial text-lg font-bold">{feat.title}</h3>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground sm:text-sm">
+                      {feat.desc}
                     </p>
                   </div>
                 </div>
-              </div>
-
-              {/* Stacked Secondary Pillars (5 cols) */}
-              <div className="flex flex-col gap-6 lg:col-span-5">
-                <div className="rounded-3xl border border-border/80 bg-background p-6 space-y-3">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 text-secondary dark:bg-teal-950/60">
-                      <Route className="h-5 w-5" />
-                    </div>
-                    <h3 className="font-display text-lg font-semibold">
-                      2-Opt Route Optimization
-                    </h3>
-                  </div>
-                  <p className="text-sm leading-relaxed text-muted-foreground">
-                    Visualize day-wise color routes on MapLibre GL and reorder stops via Nearest
-                    Neighbor + 2-opt while keeping locked activities fixed.
-                  </p>
-                </div>
-
-                <div className="rounded-3xl border border-border/80 bg-background p-6 space-y-3">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-950/50 dark:text-amber-400">
-                      <Users className="h-5 w-5" />
-                    </div>
-                    <h3 className="font-display text-lg font-semibold">
-                      Real-Time Group Collaboration
-                    </h3>
-                  </div>
-                  <p className="text-sm leading-relaxed text-muted-foreground">
-                    Invite friends as Editors or Viewers, discuss activities, vote on places, share
-                    packing checklists, and sync changes live via Ably.
-                  </p>
-                  <div className="flex items-center gap-2 pt-1 text-xs font-medium text-primary">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    Optimistic updates with version conflict guards
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Travel Inspiration */}
-        <section className="container py-14 sm:py-20">
-          <div className="max-w-xl">
-            <p className="text-xs font-semibold uppercase tracking-wider text-primary">
-              Travel Inspiration
-            </p>
-            <h2 className="mt-1 font-display text-2xl font-bold tracking-tight sm:text-3xl">
-              Browse by travel mood
-            </h2>
-          </div>
-
-          <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {SPOTLIGHTS.map((spot) => (
-              <Link
-                key={spot.title}
-                href={spot.href}
-                className="group relative aspect-[4/3] overflow-hidden rounded-2xl border border-border bg-slate-900 sm:aspect-[4/5]"
-              >
-                <img
-                  src={spot.image}
-                  alt={spot.title}
-                  className="absolute inset-0 h-full w-full object-cover opacity-75 transition-transform duration-500 group-hover:scale-105"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
-                <div className="relative z-10 flex h-full flex-col justify-end p-5 text-white">
-                  <p className="text-xs font-medium text-emerald-300">{spot.region}</p>
-                  <h3 className="mt-1 font-display text-lg font-semibold">{spot.title}</h3>
-                  <p className="mt-1 text-xs text-slate-200">{spot.note}</p>
-                </div>
-              </Link>
-            ))}
+              );
+            })}
           </div>
         </section>
 
         {/* FAQ */}
-        <section id="faq" className="border-t border-border bg-card py-14 sm:py-20">
+        <section id="faq" className="border-t border-border bg-card/60 py-14 sm:py-20">
           <div className="container max-w-3xl">
-            <div className="text-center">
-              <p className="text-xs font-semibold uppercase tracking-wider text-primary">FAQ</p>
-              <h2 className="mt-1 font-display text-2xl font-bold tracking-tight sm:text-3xl">
-                Frequently asked questions
+            <div className="mb-8 space-y-2 text-center">
+              <p className="font-hindi text-sm text-primary">जिज्ञासा · Clarity First</p>
+              <h2 className="font-editorial text-3xl font-bold tracking-tight">
+                Frequently Asked Questions
               </h2>
             </div>
 
-            <Accordion type="single" collapsible className="mt-8">
-              {FAQS.map((item, index) => (
-                <AccordionItem key={item.q} value={`faq-${index}`}>
-                  <AccordionTrigger className="text-left text-sm sm:text-base">
+            <Accordion type="single" collapsible className="space-y-3">
+              {FAQS.map((item, idx) => (
+                <AccordionItem
+                  key={item.q}
+                  value={`faq-${idx}`}
+                  className="rounded-xl border border-border bg-card px-5 shadow-xs"
+                >
+                  <AccordionTrigger className="text-left font-editorial text-base font-bold sm:text-lg">
                     {item.q}
                   </AccordionTrigger>
-                  <AccordionContent className="leading-relaxed">{item.a}</AccordionContent>
+                  <AccordionContent className="text-sm leading-relaxed text-muted-foreground">
+                    {item.a}
+                  </AccordionContent>
                 </AccordionItem>
               ))}
             </Accordion>
           </div>
         </section>
 
-        {/* Final CTA */}
-        <section className="container py-14 sm:py-20">
-          <div className="flex flex-col items-start justify-between gap-6 rounded-3xl bg-primary px-6 py-10 text-white shadow-elevated sm:px-12 sm:py-12 lg:flex-row lg:items-center">
-            <div className="max-w-xl space-y-2">
-              <h2 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">
-                Ready to craft your next trip?
+        {/* Closing Journal Callout */}
+        <section className="bg-[#293B59] py-14 text-[#F5EBDD] sm:py-16">
+          <div className="container flex flex-col items-start justify-between gap-6 sm:flex-row sm:items-center">
+            <div className="space-y-2">
+              <p className="font-hindi text-xl text-[#D6AD6B]">
+                मंज़िल से खूबसूरत सफ़र।
+              </p>
+              <h2 className="font-editorial text-3xl font-bold text-[#FFF9EF]">
+                Ready to open your first chapter?
               </h2>
-              <p className="text-sm text-emerald-50 sm:text-base">
-                Create a free account to build AI-assisted day itineraries, optimize routes, and
-                collaborate with your travel crew.
+              <p className="max-w-xl text-sm text-[#F5EBDD]/80">
+                Start with a blank itinerary or explore curated Indian regions with honest
+                estimates and real route tools.
               </p>
             </div>
-            <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
-              <Button variant="accent" size="lg" asChild className="w-full font-semibold sm:w-auto">
-                <Link href="/register">Start Planning Free</Link>
+            <div className="flex flex-wrap gap-3">
+              <Button asChild size="lg" className="gap-2">
+                <Link href="/trips/new">
+                  <CalendarCheck className="h-4 w-4" />
+                  Create Your Journey
+                </Link>
               </Button>
               <Button
-                variant="outline"
-                size="lg"
                 asChild
-                className="w-full border-white/30 bg-transparent text-white hover:bg-white/10 hover:text-white sm:w-auto"
+                size="lg"
+                variant="outline"
+                className="border-[#F5EBDD]/35 bg-transparent text-[#FFF9EF] hover:bg-white/10 hover:text-[#FFF9EF]"
               >
-                <Link href="/explore">Browse Destinations</Link>
+                <Link href="/register">Create Account</Link>
               </Button>
             </div>
           </div>

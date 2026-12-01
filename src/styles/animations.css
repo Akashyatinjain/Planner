@@ -1,0 +1,58 @@
+@keyframes heritageHeroDrift {
+  0% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.06) translate3d(-0.6%, -0.4%, 0);
+  }
+  100% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes routeDashDraw {
+  from {
+    stroke-dashoffset: 64;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes gentleFadeRise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-hero-drift {
+  animation: heritageHeroDrift 28s ease-in-out infinite;
+}
+
+.animate-route-dash {
+  stroke-dasharray: 6 6;
+  animation: routeDashDraw 6s linear infinite;
+}
+
+.animate-gentle-rise {
+  animation: gentleFadeRise 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-hero-drift,
+  .animate-route-dash,
+  .animate-gentle-rise {
+    animation: none !important;
+    transform: none !important;
+  }
+
+  * {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

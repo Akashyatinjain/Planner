@@ -4,9 +4,9 @@ import { requireTripAccess } from "@/lib/authorization";
 import { BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
 import { recordAuditLog } from "@/lib/audit";
 import { publishTripEvent } from "@/lib/realtime";
-import { roundMoney, sumMoney } from "@/lib/money";
+import { roundMoney } from "@/lib/money";
 import { resolveTimeSlot } from "@/lib/ai/schemas";
-import { mutateItinerary } from "@/lib/itinerary-helpers";
+import { mutateItinerary, recalculateTripCosts } from "@/lib/itinerary-helpers";
 import { itineraryRepository, mapActivityDto } from "@/server/repositories/itinerary.repository";
 import { jobRepository } from "@/server/repositories/job.repository";
 import { majorToMinor } from "@/server/repositories/base";
@@ -32,7 +32,9 @@ export const itineraryService = {
   async getItinerary(tripId, _userId) {
     const { role, trip } = await requireTripAccess(tripId, "VIEWER");
     const full = await itineraryRepository.findFullItinerary(tripId);
-    const budgetSummary = calculateDeterministicTripBudget({ trip, days: full.days });
+    const budgetSummary = full.days.length ? calculateDeterministicTripBudget({
+      trip, days: full.days, accommodations: full.accommodations, transportSegments: full.transportSegments,
+    }) : null;
     const validation = validateGeneratedItinerary({
       trip,
       days: full.days,
@@ -271,6 +273,7 @@ export const itineraryService = {
             isOptimized: optResult.changed,
           },
         });
+        await recalculateTripCosts(tripId, tx);
       });
 
       await recordAuditLog({
@@ -339,7 +342,6 @@ export const itineraryService = {
       await tx.activity.deleteMany({ where: { tripId } });
       await tx.itineraryDay.deleteMany({ where: { tripId } });
 
-      let total = 0;
       for (const day of daysSnapshot) {
         const createdDay = await tx.itineraryDay.create({
           data: {
@@ -365,7 +367,6 @@ export const itineraryService = {
           await tx.activity.createMany({
             data: acts.map((a, idx) => {
               const cost = Number(a.estimatedCost || 0);
-              total += cost;
               return {
                 dayId: createdDay.id,
                 tripId,
@@ -407,14 +408,7 @@ export const itineraryService = {
         }
       }
 
-      const estMinor = BigInt(majorToMinor(roundMoney(total)));
-      await tx.trip.update({
-        where: { id: tripId },
-        data: {
-          estimatedTotalCost: roundMoney(total),
-          estimatedTotalMinor: estMinor,
-        },
-      });
+      await recalculateTripCosts(tripId, tx);
     });
 
     await recordAuditLog({

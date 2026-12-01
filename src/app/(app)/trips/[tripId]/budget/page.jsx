@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { BudgetDashboard } from "@/components/budget/budget-dashboard";
+import { calculateDeterministicTripBudget } from "@/server/planner/budget-calculator";
 
 export const metadata = {
   title: "Trip Budget",
@@ -19,6 +20,9 @@ export default async function TripBudgetPage({ params }) {
       },
       budgetCategories: true,
       expenses: { orderBy: { expenseDate: "asc" } },
+      days: { include: { activities: { orderBy: { sortOrder: "asc" } } } },
+      accommodations: true,
+      transportSegments: true,
     },
   });
 
@@ -27,6 +31,7 @@ export default async function TripBudgetPage({ params }) {
   const currentMember = trip.members.find((m) => m.userId === user.id);
   const role = trip.ownerId === user.id ? "OWNER" : currentMember?.role || "VIEWER";
   const canEdit = role === "OWNER" || role === "EDITOR";
+  const budgetSummary = trip.days.length ? calculateDeterministicTripBudget({ trip, days: trip.days }) : null;
 
   return (
     <BudgetDashboard
@@ -38,7 +43,7 @@ export default async function TripBudgetPage({ params }) {
         adultsCount: trip.adultsCount,
         childrenCount: trip.childrenCount,
         totalBudget: Number(trip.totalBudget),
-        estimatedTotalCost: Number(trip.estimatedTotalCost),
+        estimatedTotalCost: budgetSummary ? budgetSummary.estimatedTotalMinor / 100 : Number(trip.estimatedTotalCost),
       }}
       categories={trip.budgetCategories.map((c) => ({
         ...c,
@@ -51,6 +56,7 @@ export default async function TripBudgetPage({ params }) {
         exchangeRate: Number(e.exchangeRate),
       }))}
       members={trip.members}
+      budgetSummary={budgetSummary}
       canEdit={canEdit}
     />
   );

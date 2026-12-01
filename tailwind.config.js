@@ -4,6 +4,7 @@ module.exports = {
   content: [
     "./src/pages/**/*.{js,jsx}",
     "./src/components/**/*.{js,jsx}",
+    "./src/features/**/*.{js,jsx}",
     "./src/app/**/*.{js,jsx}",
   ],
   theme: {
@@ -20,8 +21,10 @@ module.exports = {
     },
     extend: {
       fontFamily: {
-        sans: ["var(--font-sans)", "system-ui", "sans-serif"],
-        display: ["var(--font-display)", "var(--font-sans)", "system-ui", "sans-serif"],
+        sans: ["var(--font-sans)", "var(--font-hindi-sans)", "system-ui", "sans-serif"],
+        editorial: ["var(--font-editorial)", "Georgia", "serif"],
+        display: ["var(--font-editorial)", "var(--font-sans)", "Georgia", "serif"],
+        hindi: ["var(--font-hindi)", "var(--font-hindi-sans)", "serif"],
       },
       colors: {
         border: "hsl(var(--border))",
@@ -30,25 +33,30 @@ module.exports = {
         background: "hsl(var(--background))",
         foreground: "hsl(var(--foreground))",
         primary: {
-          DEFAULT: "#047857",
-          hover: "#065F46",
-          foreground: "#FFFFFF",
+          DEFAULT: "hsl(var(--primary))",
+          hover: "hsl(var(--primary-hover))",
+          foreground: "hsl(var(--primary-foreground))",
         },
         secondary: {
-          DEFAULT: "#0F766E",
-          foreground: "#FFFFFF",
+          DEFAULT: "hsl(var(--secondary))",
+          foreground: "hsl(var(--secondary-foreground))",
+        },
+        indigo: {
+          DEFAULT: "hsl(var(--indigo))",
+          foreground: "hsl(var(--indigo-foreground))",
         },
         accent: {
-          DEFAULT: "#F59E0B",
-          foreground: "#0F172A",
+          DEFAULT: "hsl(var(--accent))",
+          foreground: "hsl(var(--accent-foreground))",
         },
+        sand: "hsl(var(--sand))",
         destructive: {
-          DEFAULT: "#DC2626",
-          foreground: "#FFFFFF",
+          DEFAULT: "hsl(var(--destructive))",
+          foreground: "hsl(var(--destructive-foreground))",
         },
         success: {
-          DEFAULT: "#16A34A",
-          foreground: "#FFFFFF",
+          DEFAULT: "hsl(var(--success))",
+          foreground: "hsl(var(--success-foreground))",
         },
         muted: {
           DEFAULT: "hsl(var(--muted))",
@@ -70,8 +78,8 @@ module.exports = {
         sm: "calc(var(--radius) - 4px)",
       },
       boxShadow: {
-        soft: "0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.08)",
-        elevated: "0 4px 12px rgba(15, 23, 42, 0.06), 0 20px 44px -16px rgba(15, 23, 42, 0.14)",
+        soft: "0 1px 2px rgba(41, 36, 31, 0.05), 0 8px 24px -12px rgba(41, 36, 31, 0.12)",
+        elevated: "0 6px 16px rgba(41, 36, 31, 0.08), 0 22px 48px -18px rgba(41, 36, 31, 0.22)",
       },
       keyframes: {
         "accordion-down": {

@@ -207,7 +207,7 @@ export function SettingsClient({ initialUser }) {
                     className={cn(
                       "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
                       preferredTransport.includes(m.value)
-                        ? "border-primary bg-primary text-white"
+                        ? "border-primary bg-primary text-primary-foreground"
                         : "border-border bg-background text-muted-foreground hover:text-foreground"
                     )}
                   >
@@ -228,7 +228,7 @@ export function SettingsClient({ initialUser }) {
                     className={cn(
                       "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
                       accommodationPrefs.includes(a.value)
-                        ? "border-primary bg-primary text-white"
+                        ? "border-primary bg-primary text-primary-foreground"
                         : "border-border bg-background text-muted-foreground hover:text-foreground"
                     )}
                   >
@@ -249,7 +249,7 @@ export function SettingsClient({ initialUser }) {
                     className={cn(
                       "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
                       dietaryPreferences.includes(d)
-                        ? "border-primary bg-primary text-white"
+                        ? "border-primary bg-primary text-primary-foreground"
                         : "border-border bg-background text-muted-foreground hover:text-foreground"
                     )}
                   >

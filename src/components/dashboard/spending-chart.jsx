@@ -44,8 +44,8 @@ export function SpendingChart({ data = [], currency = "INR" }) {
               color: "hsl(var(--foreground))",
             }}
           />
-          <Bar dataKey="amount" fill="#047857" radius={[6, 6, 0, 0]} name="Spent" />
-          <Bar dataKey="budget" fill="#0F766E" opacity={0.35} radius={[6, 6, 0, 0]} name="Budget" />
+          <Bar dataKey="amount" fill="#B65335" radius={[6, 6, 0, 0]} name="Spent" />
+          <Bar dataKey="budget" fill="#344C3D" opacity={0.45} radius={[6, 6, 0, 0]} name="Budget" />
         </BarChart>
       </ResponsiveContainer>
     </div>

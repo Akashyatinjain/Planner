@@ -70,18 +70,20 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TripMap } from "@/components/maps/trip-map";
+import { TripCostEstimate } from "@/components/budget/trip-cost-estimate";
 import { WeatherWidget } from "@/components/weather/weather-widget";
 import { EmptyState } from "@/components/empty-state";
 import { AlternativesDialog } from "@/features/itinerary/components/alternatives-dialog";
 import { apiRequest } from "@/lib/api-client";
 import { detectItineraryConflicts } from "@/lib/ai/schemas";
 import { downloadItineraryPdf } from "@/lib/export-pdf";
-import { formatMoney } from "@/lib/money";
+import { formatMoney, isActivityCostUnknown } from "@/lib/money";
 import { useTripRealtime } from "@/lib/use-trip-realtime";
 import { cn } from "@/lib/utils";
 
 function SortableActivityCard({
   activity,
+  transferFareMinor,
   index,
   totalInDay,
   allDays,
@@ -95,6 +97,7 @@ function SortableActivityCard({
   onMoveToDay,
   onKeyboardReorder,
 }) {
+  const unknownPrice = isActivityCostUnknown(activity);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: activity.id,
     disabled: !canEdit,
@@ -112,44 +115,52 @@ function SortableActivityCard({
       style={style}
       onClick={() => onSelect && onSelect(activity)}
       className={cn(
-        "group cursor-pointer rounded-xl border border-border bg-background p-4 shadow-xs transition-all",
+        "group relative cursor-pointer rounded-xl border border-border bg-background/75 p-4 shadow-xs transition-all hover:border-primary/45",
         isDragging && "z-20 opacity-85 shadow-lg ring-2 ring-primary",
         isSelected && "border-primary ring-2 ring-primary/30",
         activity.isCompleted && "opacity-75"
       )}
     >
       <div className="flex items-start gap-3">
-        {canEdit && (
-          <div className="mt-1 flex flex-col items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              {...attributes}
-              {...listeners}
-              aria-label="Drag to reorder activity"
-              className="cursor-grab text-muted-foreground hover:text-foreground active:cursor-grabbing"
-            >
-              <GripVertical className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              disabled={index === 0}
-              onClick={() => onKeyboardReorder && onKeyboardReorder(activity.dayId, index, index - 1)}
-              aria-label="Move activity up"
-              className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-25"
-            >
-              <ArrowUp className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
-              disabled={index === totalInDay - 1}
-              onClick={() => onKeyboardReorder && onKeyboardReorder(activity.dayId, index, index + 1)}
-              aria-label="Move activity down"
-              className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-25"
-            >
-              <ArrowDown className="h-3 w-3" />
-            </button>
-          </div>
-        )}
+        <div className="flex flex-col items-center gap-1 pt-0.5">
+          <span
+            aria-hidden="true"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 border-primary bg-card text-[11px] font-bold tabular-nums text-primary"
+          >
+            {index + 1}
+          </span>
+          {canEdit && (
+            <div className="flex flex-col items-center gap-0.5 pt-1" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                {...attributes}
+                {...listeners}
+                aria-label="Drag to reorder activity"
+                className="cursor-grab text-muted-foreground hover:text-foreground active:cursor-grabbing"
+              >
+                <GripVertical className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                disabled={index === 0}
+                onClick={() => onKeyboardReorder && onKeyboardReorder(activity.dayId, index, index - 1)}
+                aria-label="Move activity up"
+                className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-25"
+              >
+                <ArrowUp className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                disabled={index === totalInDay - 1}
+                onClick={() => onKeyboardReorder && onKeyboardReorder(activity.dayId, index, index + 1)}
+                aria-label="Move activity down"
+                className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-25"
+              >
+                <ArrowDown className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+        </div>
 
         <div className="min-w-0 flex-1 space-y-2">
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -201,7 +212,7 @@ function SortableActivityCard({
 
             <div className="text-right">
               <div className="font-display text-sm font-bold text-primary">
-                {formatMoney(activity.estimatedCost, activity.currency)}
+                {unknownPrice ? "Check price" : formatMoney(activity.estimatedCost, activity.currency)}
               </div>
               {activity.costBasis && (
                 <div className="text-[10px] text-muted-foreground">{activity.costBasis}</div>
@@ -210,7 +221,7 @@ function SortableActivityCard({
           </div>
 
           {activity.description && (
-            <p className="text-xs leading-relaxed text-muted-foreground">{activity.description}</p>
+            <p className="text-sm leading-relaxed text-muted-foreground">{activity.description}</p>
           )}
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
@@ -218,12 +229,12 @@ function SortableActivityCard({
               <MapPin className="h-3.5 w-3.5 text-primary" />
               {activity.locationName}
             </span>
-            {activity.transportationMode && (
-              <span>Mode: {activity.transportationMode.replace(/_/g, " ")}</span>
-            )}
-            {activity.distanceFromPrevKm > 0 && (
+            {activity.travelTimeFromPrevMin > 0 && (
               <span>
-                +{activity.distanceFromPrevKm} km ({activity.travelTimeFromPrevMin || 0} min)
+                {activity.transportationMode?.toLowerCase().replaceAll("_", " ") || "Transfer"}
+                {" · ~"}{activity.travelTimeFromPrevMin} min
+                {activity.distanceFromPrevKm > 0 && ` · ~${activity.distanceFromPrevKm} km`}
+                {transferFareMinor != null && ` · ${formatMoney(transferFareMinor / 100, activity.currency)} est.`}
               </span>
             )}
             {activity.openingHours && <span>Hours: {activity.openingHours}</span>}
@@ -326,6 +337,8 @@ function SortableActivityCard({
 export function ItineraryWorkspace({
   trip,
   initialDays,
+  budgetSummary,
+  planningNotes = [],
   accommodations = [],
   canEdit,
   currentUser,
@@ -433,7 +446,7 @@ export function ItineraryWorkspace({
         await pollGenerationJob(data.job.id);
       }
       await refreshItineraryFromV1();
-      toast.success("Verified itinerary generated!");
+      toast.success("Itinerary and cost estimates generated.");
       router.refresh();
     } catch (err) {
       toast.error(err.message || "Failed to generate itinerary.");
@@ -763,16 +776,18 @@ export function ItineraryWorkspace({
   }
 
   async function handleRestoreVersion(versionId) {
-    const res = await fetch(`/api/trips/${trip.id}/versions/${versionId}/restore`, {
-      method: "POST",
-    });
-    if (!res.ok) {
+    try {
+      await apiRequest(`/api/v1/trips/${trip.id}/itinerary/restore`, {
+        method: "POST",
+        body: JSON.stringify({ versionId }),
+      });
+      await refreshItineraryFromV1();
+      toast.success("Itinerary restored!");
+      setVersionsOpen(false);
+      router.refresh();
+    } catch {
       toast.error("Could not restore itinerary snapshot.");
-      return;
     }
-    toast.success("Itinerary restored!");
-    setVersionsOpen(false);
-    router.refresh();
   }
 
   async function handleQuickShare() {
@@ -806,11 +821,20 @@ export function ItineraryWorkspace({
         </div>
       )}
 
+      {planningNotes.length > 0 && (
+        <details className="rounded-xl border border-border bg-card px-4 py-3 text-sm">
+          <summary className="cursor-pointer font-medium">Schedule adjustments</summary>
+          <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+            {planningNotes.map((note) => <li key={note}>{note}</li>)}
+          </ul>
+        </details>
+      )}
+
       {days.length === 0 ? (
         <EmptyState
           icon={Sparkles}
           title="No itinerary generated yet"
-          description="Generate a personalized day-wise schedule grounded in Geoapify places and weather forecasts."
+          description="Generate a day-by-day plan with places to explore, transfer times and a group budget."
           action={
             canEdit && (
               <Button onClick={handleGenerateFull} disabled={generating} className="gap-2">
@@ -827,6 +851,9 @@ export function ItineraryWorkspace({
       ) : (
         days.map((day) => {
           const isExpanded = expandedDays.has(day.dayNumber);
+          const costs = budgetSummary?.dailyCosts.find((item) => item.dayNumber === day.dayNumber);
+          const transferFares = new Map(costs?.transfers.map((leg) => [leg.activityId, leg.fareMinor]));
+          const dailyEstimate = costs ? costs.totalMinor / 100 : day.estimatedCost;
           return (
             <div key={day.id} className="rounded-2xl border border-border/80 bg-card shadow-soft">
               <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -843,7 +870,7 @@ export function ItineraryWorkspace({
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-display text-base font-bold">
-                        Day {day.dayNumber}: {day.title}
+                        Day {day.dayNumber} · {day.title?.replace(/^Day\s+\d+\s*[:·–-]\s*/i, "")}
                       </span>
                       {day.isOptimized && <Badge variant="success">Optimized</Badge>}
                     </div>
@@ -852,9 +879,10 @@ export function ItineraryWorkspace({
                         weekday: "short",
                         month: "short",
                         day: "numeric",
+                        timeZone: "UTC",
                       })}{" "}
-                      • Est. {formatMoney(day.estimatedCost, trip.currency)} •{" "}
-                      {day.activities.length} stops
+                      · {formatMoney(dailyEstimate, trip.currency)} est. · {day.activities.length} planned stops
+                      {day.routeDurationMin > 0 && ` · ~${day.routeDurationMin} min between stops`}
                     </p>
                   </div>
                 </button>
@@ -917,6 +945,21 @@ export function ItineraryWorkspace({
 
               {isExpanded && (
                 <div className="space-y-3 p-4">
+                  {day.description && <p className="text-sm leading-relaxed text-muted-foreground">{day.description}</p>}
+                  {costs && (
+                    <dl className="grid grid-cols-3 gap-3 rounded-xl border border-border bg-muted/40 px-3 py-2.5 text-xs">
+                      {[
+                        ["Visits", costs.activitiesMinor],
+                        ["Meals", costs.foodMinor],
+                        ["Local travel", costs.localTransportMinor],
+                      ].map(([label, minor]) => (
+                        <div key={label}>
+                          <dt className="text-muted-foreground">{label}</dt>
+                          <dd className="mt-0.5 font-semibold tabular-nums">{formatMoney(minor / 100, trip.currency)}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
                   <DndContext
                     sensors={sensors}
                     collisionDetection={closestCenter}
@@ -930,6 +973,7 @@ export function ItineraryWorkspace({
                         <SortableActivityCard
                           key={act.id}
                           activity={act}
+                          transferFareMinor={transferFares.get(act.id)}
                           index={idx}
                           totalInDay={day.activities.length}
                           allDays={days}
@@ -1008,7 +1052,7 @@ export function ItineraryWorkspace({
             className={cn(
               "rounded-xl px-3 py-2 text-left text-xs font-medium transition-colors",
               selectedMapDay === null
-                ? "bg-primary text-white"
+                ? "bg-primary text-primary-foreground"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground"
             )}
           >
@@ -1036,15 +1080,7 @@ export function ItineraryWorkspace({
         </div>
       </div>
 
-      <div className="rounded-2xl border border-border/80 bg-card p-3.5 text-xs shadow-soft">
-        <div className="text-muted-foreground">Estimated Activities</div>
-        <div className="mt-1 font-display text-lg font-bold text-primary tabular-nums">
-          {formatMoney(trip.estimatedTotalCost, trip.currency)}
-        </div>
-        <div className="text-muted-foreground tabular-nums">
-          Budget: {formatMoney(trip.totalBudget, trip.currency)}
-        </div>
-      </div>
+      <TripCostEstimate summary={budgetSummary} />
     </div>
   );
 

@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { normalizeBigInt } from "@/server/repositories/base";
 import { ItineraryWorkspace } from "@/components/itinerary/itinerary-workspace";
+import { calculateDeterministicTripBudget } from "@/server/planner/budget-calculator";
 
 export const metadata = {
   title: "Trip Itinerary",
@@ -24,6 +25,7 @@ export default async function TripItineraryPage({ params }) {
       accommodations: {
         orderBy: { checkInDate: "asc" },
       },
+      transportSegments: true,
     },
   });
 
@@ -34,6 +36,9 @@ export default async function TripItineraryPage({ params }) {
   if (!role) redirect("/trips");
 
   const canEdit = role === "OWNER" || role === "EDITOR";
+  const planningNotes = Array.isArray(trip.warnings)
+    ? trip.warnings.filter((warning) => /must-visit|could not fit|closed on the planned date|few matching stops/i.test(warning))
+    : [];
 
   const serializedDays = trip.days.map((d) => ({
     ...d,
@@ -67,6 +72,8 @@ export default async function TripItineraryPage({ params }) {
         estimatedTotalCost: Number(trip.estimatedTotalCost),
       }}
       initialDays={serializedDays}
+      budgetSummary={trip.days.length ? calculateDeterministicTripBudget({ trip, days: trip.days }) : null}
+      planningNotes={planningNotes}
       accommodations={serializedStays}
       canEdit={canEdit}
       currentUser={{
