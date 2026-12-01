@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const { mockTx, mockPrisma } = vi.hoisted(() => {
   const tx = {
@@ -67,6 +67,7 @@ vi.mock("@/lib/ai/provider", () => ({
 }));
 
 import { requireTripAccess } from "@/lib/authorization";
+import { sendTripInvitationEmail } from "@/lib/email";
 import { collaborationService } from "@/server/services/collaboration.service";
 import { assistantService } from "@/server/services/assistant.service";
 import { shareExportService } from "@/server/services/share-export.service";
@@ -76,7 +77,12 @@ describe("Integration: Collaboration, Assistant Proposals & Share/Export", () =>
     vi.clearAllMocks();
   });
 
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("hashes invitation tokens and blocks mismatched user emails on accept", async () => {
+    vi.stubEnv("APP_URL", "https://tripcraft-ai-dun.vercel.app");
     mockPrisma.tripInvitation.create.mockResolvedValue({
       id: "inv1",
       tripId: "t1",
@@ -89,12 +95,20 @@ describe("Integration: Collaboration, Assistant Proposals & Share/Export", () =>
       "t1",
       "u1",
       { email: "Friend@Example.com", role: "EDITOR" },
-      "https://tripcraft.example"
+      "http://localhost:3000"
     );
 
     const createData = mockPrisma.tripInvitation.create.mock.calls[0][0].data;
     expect(createData.tokenHash).toHaveLength(64);
-    expect(created.inviteUrl).toContain("/trips/invite/");
+    expect(new URL(created.inviteUrl).origin).toBe("https://tripcraft-ai-dun.vercel.app");
+    expect(new URL(created.inviteUrl).pathname).toMatch(/^\/trips\/invite\//);
+    expect(sendTripInvitationEmail).toHaveBeenCalledWith({
+      to: "friend@example.com",
+      inviterName: "Tester",
+      tripTitle: "Manali Escape",
+      role: "EDITOR",
+      inviteUrl: created.inviteUrl,
+    });
     expect(created.inviteUrl).not.toContain(createData.tokenHash);
 
     mockPrisma.tripInvitation.findFirst.mockResolvedValue({

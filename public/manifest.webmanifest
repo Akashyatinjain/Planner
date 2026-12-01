@@ -1,10 +1,58 @@
 {
-  "name": "TripCraft AI — Dream. Plan. Explore.",
+  "id": "/",
+  "name": "TripCraft AI — सफ़र | India Heritage Travel Journal",
   "short_name": "TripCraft AI",
-  "description": "AI-powered travel planning, route optimization, budget splitting, and collaborative itineraries.",
-  "start_url": "/",
+  "description": "Discover 100 Indian destinations, plan personalized itineraries, optimize routes, and split budgets together.",
+  "start_url": "/explore?source=pwa",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#F8FAFC",
-  "theme_color": "#047857",
-  "icons": []
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "background_color": "#F5EBDD",
+  "theme_color": "#B65335",
+  "orientation": "any",
+  "lang": "en-IN",
+  "categories": ["travel", "navigation", "lifestyle"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Explore 100 Indian Destinations",
+      "short_name": "Explore India",
+      "description": "Browse curated destinations across all 36 States & UTs",
+      "url": "/explore",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Plan a New Journey",
+      "short_name": "Plan Trip",
+      "description": "Launch the 5-step AI travel planner wizard",
+      "url": "/trips/new",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Saved Postcards",
+      "short_name": "Wishlist",
+      "description": "Open your bookmarked Indian destinations",
+      "url": "/saved",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
 }

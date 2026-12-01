@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
-import { prisma } from "@/lib/db";
 import { InviteAcceptClient } from "@/components/collaboration/invite-accept-client";
+import { collaborationRepository } from "@/server/repositories/collaboration.repository";
+import { hashToken } from "@/server/security/tokens";
 
 export const metadata = {
   title: "Trip Invitation",
@@ -9,13 +10,7 @@ export const metadata = {
 export default async function AcceptInvitePage({ params }) {
   const { token } = await params;
 
-  const invite = await prisma.tripInvitation.findUnique({
-    where: { token },
-    include: {
-      trip: { select: { title: true } },
-      invitedBy: { select: { name: true, email: true } },
-    },
-  });
+  const invite = await collaborationRepository.findInvitationByTokenOrHash(token, hashToken(token));
 
   if (!invite) notFound();
 
@@ -23,6 +18,7 @@ export default async function AcceptInvitePage({ params }) {
     <div className="py-12">
       <InviteAcceptClient
         token={token}
+        hashed={Boolean(invite.tokenHash)}
         tripTitle={invite.trip.title}
         inviterName={invite.invitedBy?.name || invite.invitedBy?.email || "A TripCraft user"}
         role={invite.role}

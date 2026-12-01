@@ -20,6 +20,12 @@ Copy `.env.example` to `.env` and provide values appropriate for your environmen
 
 External provider keys (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `GEOAPIFY_API_KEY`, `GOOGLE_MAPS_SERVER_API_KEY`, `OPENROUTESERVICE_API_KEY`, `OPENWEATHER_API_KEY`, `ABLY_API_KEY`, `RESEND_API_KEY`, `CLOUDINARY_*`) are optional during local/CI startup — when absent, TripCraft AI degrades gracefully using curated fallbacks while surfacing explicit `ESTIMATED`/`UNAVAILABLE` verification states.
 
+### Vercel and Google sign-in
+
+The production defaults in `.env.production` use `https://tripcraft-ai-dun.vercel.app` for `APP_URL`, `NEXT_PUBLIC_APP_URL`, and `AUTH_URL`. Set any overrides in Vercel's Production environment to that same origin and redeploy. For a preview deployment or a self-hosted build, set all three variables to that environment's origin. Local development reads the localhost values in `.env`.
+
+Add `https://tripcraft-ai-dun.vercel.app/api/auth/callback/google` to the Google OAuth client's authorized redirect URIs. Use `http://localhost:3000/api/auth/callback/google` for local development.
+
 ## 3. Running Locally (Web + Worker)
 
 1. Start PostgreSQL & Redis (or point `DATABASE_URL` and `REDIS_URL` to managed services):

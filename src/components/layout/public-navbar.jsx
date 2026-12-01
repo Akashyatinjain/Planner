@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { Menu, ArrowRight, Compass, Sparkles } from "lucide-react";
+import { Menu, ArrowRight, Compass, Sparkles, Download } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
@@ -61,6 +61,17 @@ export function PublicNavbar() {
         </nav>
 
         <div className="hidden items-center gap-2 md:flex">
+          <Button
+            variant="ghost"
+            size="sm"
+            asChild
+            className="hidden gap-1.5 rounded-full lg:inline-flex"
+          >
+            <Link href="/download">
+              <Download className="h-3.5 w-3.5 text-primary" />
+              Get App
+            </Link>
+          </Button>
           <ThemeToggle />
           {session?.user ? (
             <Button asChild size="sm" className="gap-1.5 rounded-full px-4">
@@ -119,6 +130,19 @@ export function PublicNavbar() {
                       </Link>
                     );
                   })}
+                  <Link
+                    href="/download"
+                    onClick={() => setOpen(false)}
+                    className={cn(
+                      "flex min-h-[44px] items-center justify-between rounded-xl px-3.5 py-2.5 text-base font-medium transition-colors",
+                      pathname === "/download"
+                        ? "bg-primary/12 text-primary"
+                        : "text-foreground hover:bg-muted"
+                    )}
+                  >
+                    Download App
+                    <Download className="h-4 w-4 text-primary" />
+                  </Link>
                 </nav>
               </div>
 

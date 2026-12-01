@@ -5,6 +5,7 @@ import { requireTripAccess } from "@/lib/authorization";
 import { apiError, apiSuccess, handleApiError, readJson } from "@/lib/api-response";
 import { sendTripInvitationEmail } from "@/lib/email";
 import { createNotification, recordAuditLog } from "@/lib/audit";
+import { getTripInviteUrl } from "@/lib/app-url";
 
 const inviteSchema = z.object({
   email: z.string().trim().email().toLowerCase().nullable().optional(),
@@ -39,6 +40,7 @@ export async function POST(request, { params }) {
     const data = inviteSchema.parse(body);
 
     const token = crypto.randomBytes(24).toString("hex");
+    const inviteUrl = getTripInviteUrl(token, new URL(request.url).origin);
     const expiresAt = new Date(Date.now() + data.expiresInDays * 24 * 60 * 60 * 1000);
 
     const invitation = await prisma.tripInvitation.create({
@@ -52,14 +54,16 @@ export async function POST(request, { params }) {
       },
     });
 
+    let emailSent = false;
     if (data.email) {
-      await sendTripInvitationEmail({
+      const delivery = await sendTripInvitationEmail({
         to: data.email,
         inviterName: user.name || user.email,
         tripTitle: trip.title,
         role: data.role,
-        token,
+        inviteUrl,
       });
+      emailSent = Boolean(delivery?.ok && !delivery.devFallback);
 
       const invitedUser = await prisma.user.findUnique({
         where: { email: data.email },
@@ -72,7 +76,7 @@ export async function POST(request, { params }) {
           type: "INVITATION",
           title: `Invitation to "${trip.title}"`,
           message: `${user.name || user.email} invited you as ${data.role}.`,
-          actionUrl: `/trips/invite/${token}`,
+          actionUrl: new URL(inviteUrl).pathname,
         });
       }
     }
@@ -86,7 +90,7 @@ export async function POST(request, { params }) {
       details: { email: data.email || "share-link", role: data.role },
     });
 
-    return apiSuccess({ invitation }, 201);
+    return apiSuccess({ invitation, inviteUrl, emailSent }, 201);
   } catch (error) {
     return handleApiError(error);
   }

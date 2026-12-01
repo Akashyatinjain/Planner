@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { getTripInviteUrl } from "@/lib/app-url";
 import { MembersCollaborationClient } from "@/components/collaboration/members-collaboration-client";
 
 export const metadata = {
@@ -63,6 +64,8 @@ export default async function TripCollaboratorsPage({ params }) {
           status: true,
           expiresAt: true,
           createdAt: true,
+          token: true,
+          tokenHash: true,
         },
       })
     : [];
@@ -71,7 +74,10 @@ export default async function TripCollaboratorsPage({ params }) {
     <MembersCollaborationClient
       trip={{ id: trip.id, title: trip.title, ownerId: trip.ownerId }}
       initialMembers={trip.members}
-      initialInvitations={invitations}
+      initialInvitations={invitations.map(({ token, tokenHash, ...invitation }) => ({
+        ...invitation,
+        inviteUrl: tokenHash ? null : getTripInviteUrl(token),
+      }))}
       initialComments={trip.comments}
       initialVotes={trip.votes}
       initialPacking={trip.packingItems}

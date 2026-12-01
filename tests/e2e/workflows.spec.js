@@ -11,7 +11,17 @@ test.describe("TripCraft AI cross-viewport & edge workflow verification", () => 
       test.setTimeout(90000);
       await page.setViewportSize({ width: vp.width, height: vp.height });
 
-      for (const route of ["/", "/explore", "/features", "/about", "/contact", "/login", "/register"]) {
+      for (const route of [
+        "/",
+        "/explore",
+        "/download",
+        "/offline",
+        "/features",
+        "/about",
+        "/contact",
+        "/login",
+        "/register",
+      ]) {
         await page.goto(route);
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth > window.innerWidth + 2
@@ -75,6 +85,27 @@ test.describe("TripCraft AI cross-viewport & edge workflow verification", () => 
     const json = await res.json();
     expect(typeof json.success).toBe("boolean");
     expect(json.meta?.requestId).toBeTruthy();
+  });
+
+  test("download hub & PWA manifest assets load cleanly with installation steps", async ({
+    page,
+    request,
+  }) => {
+    const manifestRes = await request.get("/manifest.webmanifest");
+    expect(manifestRes.status()).toBe(200);
+    const manifest = await manifestRes.json();
+    expect(manifest.display).toBe("standalone");
+    expect(manifest.icons.length).toBeGreaterThanOrEqual(3);
+
+    const swRes = await request.get("/sw.js");
+    expect(swRes.status()).toBe(200);
+
+    await page.goto("/download");
+    await expect(page.getByRole("heading", { name: /Download & Install TripCraft AI/i })).toBeVisible();
+    await expect(page.getByText(/tripcraft-ai-dun\.vercel\.app/i).first()).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Android \(Chrome \/ Edge\)/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /iPhone & iPad \(Safari\)/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Windows & macOS Desktop/i })).toBeVisible();
   });
 
   test("unauthenticated access to protected v1 & app routes is gated", async ({ page }) => {

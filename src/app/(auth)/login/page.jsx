@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
+import { getAuthCallbackPath, withAuthCallback } from "@/lib/auth-callback";
 
 const loginSchema = z.object({
   email: z.string().email("Enter a valid email address"),
@@ -22,7 +23,8 @@ const loginSchema = z.object({
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const callbackUrl = searchParams.get("callbackUrl") || "/dashboard";
+  const callbackPath = getAuthCallbackPath(searchParams.get("callbackUrl"));
+  const redirectTo = callbackPath || "/dashboard";
   const [showPassword, setShowPassword] = useState(false);
   const [oauthLoading, setOauthLoading] = useState(false);
 
@@ -41,6 +43,7 @@ function LoginForm() {
       email: values.email,
       password: values.password,
       redirect: false,
+      redirectTo,
     });
 
     if (res?.error) {
@@ -49,13 +52,13 @@ function LoginForm() {
     }
 
     toast.success("Welcome back!");
-    router.push(callbackUrl);
+    router.push(redirectTo);
     router.refresh();
   }
 
   async function handleGoogleLogin() {
     setOauthLoading(true);
-    await signIn("google", { callbackUrl });
+    await signIn("google", { redirectTo });
   }
 
   function fillDemoCredentials() {
@@ -174,7 +177,10 @@ function LoginForm() {
 
       <p className="text-center text-sm text-muted-foreground">
         Don&apos;t have an account?{" "}
-        <Link href="/register" className="font-semibold text-primary hover:underline">
+        <Link
+          href={withAuthCallback("/register", callbackPath)}
+          className="font-semibold text-primary hover:underline"
+        >
           Create one
         </Link>
       </p>

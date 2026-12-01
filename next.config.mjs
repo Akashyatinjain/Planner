@@ -78,8 +78,9 @@ const nextConfig = {
       `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://maps.googleapis.com`,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' data: https://fonts.gstatic.com",
-      "img-src 'self' data: blob: https://images.unsplash.com https://res.cloudinary.com https://lh3.googleusercontent.com https://demotiles.maplibre.org https://*.tile.openstreetmap.org https://maps.geoapify.com https://maps.googleapis.com https://maps.gstatic.com https://tiles.openfreemap.org",
+      "img-src 'self' data: blob: https://images.unsplash.com https://res.cloudinary.com https://lh3.googleusercontent.com https://thumb.wikimedia.org https://upload.wikimedia.org https://demotiles.maplibre.org https://*.tile.openstreetmap.org https://maps.geoapify.com https://maps.googleapis.com https://maps.gstatic.com https://tiles.openfreemap.org",
       "connect-src 'self' https://demotiles.maplibre.org https://tiles.openfreemap.org https://*.ably.io wss://*.ably.io https://api.geoapify.com https://api.openrouteservice.org https://api.openweathermap.org https://maps.googleapis.com https://*.sentry.io",
+      "manifest-src 'self'",
       "worker-src 'self' blob:",
       "child-src 'self' blob:",
       "object-src 'none'",
@@ -105,6 +106,21 @@ const nextConfig = {
                 },
               ]
             : []),
+        ],
+      },
+      {
+        source: "/sw.js",
+        headers: [
+          { key: "Content-Type", value: "application/javascript; charset=utf-8" },
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+          { key: "Service-Worker-Allowed", value: "/" },
+        ],
+      },
+      {
+        source: "/manifest.webmanifest",
+        headers: [
+          { key: "Content-Type", value: "application/manifest+json; charset=utf-8" },
+          { key: "Cache-Control", value: "public, max-age=3600" },
         ],
       },
     ];

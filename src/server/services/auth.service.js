@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
 import { BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
 import { recordAuditLog } from "@/lib/audit";
+import { getAuthCallbackPath } from "@/lib/auth-callback";
 import { sendPasswordResetEmail, sendVerificationEmail } from "@/lib/email";
 import { generateSecureToken, hashToken } from "@/server/security/tokens";
 import {
@@ -70,7 +71,12 @@ export const authService = {
       details: { email },
     });
 
-    const emailRes = await sendVerificationEmail(email, user.name, rawToken);
+    const emailRes = await sendVerificationEmail(
+      email,
+      user.name,
+      rawToken,
+      getAuthCallbackPath(input.callbackUrl)
+    );
     const isDevPreview = process.env.NODE_ENV !== "production" && emailRes?.devFallback;
 
     return {

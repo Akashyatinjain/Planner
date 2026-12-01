@@ -6,6 +6,7 @@ export const registerSchema = z.object({
   password: z.string().min(8, "Password must be at least 8 characters").max(100),
   homeCity: z.string().trim().max(100).optional(),
   preferredCurrency: z.string().trim().min(3).max(5).optional(),
+  callbackUrl: z.string().max(2048).optional(),
 });
 
 export const verifyEmailSchema = z.object({

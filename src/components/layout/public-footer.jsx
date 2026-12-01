@@ -40,7 +40,7 @@ export function PublicFooter() {
                 </Link>
               </li>
               <li>
-                <Link href="/destinations/goa-india" className="hover:text-primary">
+                <Link href="/destinations/north-goa" className="hover:text-primary">
                   Goa Coastline
                 </Link>
               </li>
@@ -63,6 +63,11 @@ export function PublicFooter() {
               <li>
                 <Link href="/assistant" className="hover:text-primary">
                   Safar Sathi AI
+                </Link>
+              </li>
+              <li>
+                <Link href="/download" className="hover:text-primary">
+                  Download &amp; Install App
                 </Link>
               </li>
               <li>

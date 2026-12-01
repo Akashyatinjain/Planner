@@ -101,15 +101,25 @@ export function MembersCollaborationClient({
         toast.error(json.error || "Could not create invitation.");
         return;
       }
-      setInvitations((prev) => [json.data.invitation, ...prev]);
+      const { invitation, inviteUrl, emailSent } = json.data;
+      setInvitations((prev) => [{ ...invitation, inviteUrl }, ...prev]);
       setInviteEmail("");
-      toast.success(
-        inviteEmail.trim()
-          ? "Invitation email sent!"
-          : "Shareable invitation link generated!"
-      );
+      if (invitation.email && !emailSent) {
+        toast.warning("Email delivery failed. Copy the invitation link to share it.");
+      } else {
+        toast.success(emailSent ? "Invitation email sent!" : "Shareable invitation link generated!");
+      }
     } finally {
       setInviting(false);
+    }
+  }
+
+  async function copyInvite(inviteUrl) {
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      toast.success("Invite link copied!");
+    } catch {
+      toast.error("Could not copy the invitation link.");
     }
   }
 
@@ -391,10 +401,6 @@ export function MembersCollaborationClient({
                       Active &amp; Past Invitations
                     </div>
                     {invitations.slice(0, 6).map((inv) => {
-                      const inviteUrl =
-                        typeof window !== "undefined"
-                          ? `${window.location.origin}/trips/invite/${inv.token}`
-                          : `/trips/invite/${inv.token}`;
                       return (
                         <div
                           key={inv.id}
@@ -411,18 +417,18 @@ export function MembersCollaborationClient({
                           </div>
                           {inv.status === "PENDING" && (
                             <div className="flex items-center gap-1">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => {
-                                  navigator.clipboard.writeText(inviteUrl);
-                                  toast.success("Invite link copied!");
-                                }}
-                                className="h-7 px-2"
-                              >
-                                <Copy className="h-3.5 w-3.5" />
-                              </Button>
+                              {inv.inviteUrl && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  aria-label="Copy invite link"
+                                  onClick={() => copyInvite(inv.inviteUrl)}
+                                  className="h-7 px-2"
+                                >
+                                  <Copy className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
                               <Button
                                 type="button"
                                 size="sm"

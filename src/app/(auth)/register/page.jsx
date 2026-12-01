@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
+import { getAuthCallbackPath, withAuthCallback } from "@/lib/auth-callback";
 
 const registerSchema = z
   .object({
@@ -30,8 +31,11 @@ const registerSchema = z
     path: ["confirmPassword"],
   });
 
-export default function RegisterPage() {
+function RegisterForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const callbackPath = getAuthCallbackPath(searchParams.get("callbackUrl"));
+  const loginHref = withAuthCallback("/login", callbackPath);
   const [registeredEmail, setRegisteredEmail] = useState(null);
   const [devToken, setDevToken] = useState(null);
 
@@ -52,6 +56,7 @@ export default function RegisterPage() {
         name: values.name,
         email: values.email,
         password: values.password,
+        callbackUrl: callbackPath || undefined,
       }),
     });
 
@@ -83,7 +88,7 @@ export default function RegisterPage() {
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-left text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
             <p className="font-semibold">Local Dev Preview (Resend not configured):</p>
             <Link
-              href={`/verify-email?token=${devToken}`}
+              href={withAuthCallback(`/verify-email?token=${encodeURIComponent(devToken)}`, callbackPath)}
               className="mt-1 inline-block font-medium underline"
             >
               Click here to verify email directly
@@ -91,7 +96,7 @@ export default function RegisterPage() {
           </div>
         )}
         <div className="flex flex-col gap-2 pt-2">
-          <Button onClick={() => router.push("/login")}>Continue to Sign In</Button>
+          <Button onClick={() => router.push(loginHref)}>Continue to Sign In</Button>
         </div>
       </div>
     );
@@ -110,7 +115,7 @@ export default function RegisterPage() {
         type="button"
         variant="outline"
         className="w-full gap-2"
-        onClick={() => signIn("google", { callbackUrl: "/dashboard" })}
+        onClick={() => signIn("google", { redirectTo: callbackPath || "/dashboard" })}
       >
         Sign up with Google
       </Button>
@@ -159,10 +164,18 @@ export default function RegisterPage() {
 
       <p className="text-center text-sm text-muted-foreground">
         Already have an account?{" "}
-        <Link href="/login" className="font-semibold text-primary hover:underline">
+        <Link href={loginHref} className="font-semibold text-primary hover:underline">
           Sign in
         </Link>
       </p>
     </div>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense fallback={<div className="py-10 text-center text-sm text-muted-foreground">Loading...</div>}>
+      <RegisterForm />
+    </Suspense>
   );
 }

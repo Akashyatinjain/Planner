@@ -7,10 +7,12 @@ import { CheckCircle2, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
+import { getAuthCallbackPath, withAuthCallback } from "@/lib/auth-callback";
 
 function VerifyEmailContent() {
   const searchParams = useSearchParams();
   const token = searchParams.get("token");
+  const callbackPath = getAuthCallbackPath(searchParams.get("callbackUrl"));
   const [status, setStatus] = useState(token ? "verifying" : "idle");
   const [message, setMessage] = useState("");
   const [resendEmail, setResendEmail] = useState("");
@@ -84,7 +86,7 @@ function VerifyEmailContent() {
           <h1 className="font-display text-2xl font-bold">Email Verified</h1>
           <p className="text-sm text-muted-foreground">{message}</p>
           <Button asChild className="w-full">
-            <Link href="/login">Sign In to Your Account</Link>
+            <Link href={withAuthCallback("/login", callbackPath)}>Sign In to Your Account</Link>
           </Button>
         </>
       )}

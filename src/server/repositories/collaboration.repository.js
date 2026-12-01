@@ -15,7 +15,7 @@ export const collaborationRepository = {
   async findInvitationByTokenOrHash(rawToken, tokenHash) {
     return prisma.tripInvitation.findFirst({
       where: {
-        OR: [{ tokenHash }, { token: rawToken }],
+        OR: [{ tokenHash }, { token: rawToken, tokenHash: null }],
       },
       include: {
         trip: {

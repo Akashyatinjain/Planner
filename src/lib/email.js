@@ -1,8 +1,9 @@
 import { Resend } from "resend";
+import { getAppOrigin } from "./app-url";
+import { withAuthCallback } from "./auth-callback";
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 const FROM_EMAIL = process.env.EMAIL_FROM || "TripCraft AI <noreply@tripcraft.ai>";
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
 function escapeHtml(str) {
   return String(str || "")
@@ -57,8 +58,10 @@ export async function sendEmail({ to, subject, html, text }) {
   }
 }
 
-export async function sendVerificationEmail(email, name, token) {
-  const verifyUrl = `${APP_URL}/verify-email?token=${encodeURIComponent(token)}`;
+export async function sendVerificationEmail(email, name, token, callbackPath) {
+  const verifyPath = `/verify-email?token=${encodeURIComponent(token)}`;
+  const verifyUrl = new URL(withAuthCallback(verifyPath, callbackPath), getAppOrigin()).href;
+  const htmlUrl = escapeHtml(verifyUrl);
   const html = wrapEmailLayout(
     "Verify your email address",
     `
@@ -67,11 +70,11 @@ export async function sendVerificationEmail(email, name, token) {
       Welcome to TripCraft AI! Confirm your email address to activate your account and start building personalized itineraries.
     </p>
     <p style="margin:24px 0;">
-      <a href="${verifyUrl}" style="display:inline-block; background:#047857; color:#FFFFFF; text-decoration:none; padding:12px 24px; border-radius:8px; font-weight:600; font-size:14px;">
+      <a href="${htmlUrl}" style="display:inline-block; background:#047857; color:#FFFFFF; text-decoration:none; padding:12px 24px; border-radius:8px; font-weight:600; font-size:14px;">
         Verify Email Address
       </a>
     </p>
-    <p style="font-size:12px; color:#64748B; word-break:break-all;">Or copy this link: ${verifyUrl}</p>
+    <p style="font-size:12px; color:#64748B; word-break:break-all;">Or copy this link: ${htmlUrl}</p>
     `
   );
   return sendEmail({
@@ -83,7 +86,7 @@ export async function sendVerificationEmail(email, name, token) {
 }
 
 export async function sendPasswordResetEmail(email, name, token) {
-  const resetUrl = `${APP_URL}/reset-password?token=${encodeURIComponent(token)}`;
+  const resetUrl = new URL(`/reset-password?token=${encodeURIComponent(token)}`, getAppOrigin()).href;
   const html = wrapEmailLayout(
     "Reset your password",
     `
@@ -107,8 +110,7 @@ export async function sendPasswordResetEmail(email, name, token) {
   });
 }
 
-export async function sendTripInvitationEmail({ to, inviterName, tripTitle, role, token }) {
-  const inviteUrl = `${APP_URL}/trips/invite/${encodeURIComponent(token)}`;
+export async function sendTripInvitationEmail({ to, inviterName, tripTitle, role, inviteUrl }) {
   const html = wrapEmailLayout(
     `You're invited to collaborate on "${tripTitle}"`,
     `

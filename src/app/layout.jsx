@@ -36,6 +36,8 @@ const notoDevanagari = Noto_Sans_Devanagari({
 });
 
 export const metadata = {
+  metadataBase: new URL("https://tripcraft-ai-dun.vercel.app"),
+  applicationName: "TripCraft AI",
   title: {
     default: "TripCraft AI — सफ़र | India Heritage Travel Journal & Planner",
     template: "%s | TripCraft AI",
@@ -43,6 +45,28 @@ export const metadata = {
   description:
     "चलो, भारत घूमते हैं। An immersive Indian heritage travel diary paired with route optimization, minor-unit expense splitting, and AI journey planning.",
   manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "TripCraft AI",
+  },
+  icons: {
+    icon: [
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
+};
+
+export const viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#B65335" },
+    { media: "(prefers-color-scheme: dark)", color: "#293B59" },
+  ],
 };
 
 export default function RootLayout({ children }) {

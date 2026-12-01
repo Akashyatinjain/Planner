@@ -7,21 +7,26 @@ import { Check, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
-export function InviteAcceptClient({ token, tripTitle, inviterName, role }) {
+export function InviteAcceptClient({ token, hashed, tripTitle, inviterName, role }) {
   const router = useRouter();
   const [submitting, setSubmitting] = useState(false);
 
   async function respond(action) {
     setSubmitting(true);
     try {
-      const res = await fetch(`/api/invitations/${encodeURIComponent(token)}/respond`, {
+      const encodedToken = encodeURIComponent(token);
+      const endpoint = hashed
+        ? `/api/v1/invitations/${encodedToken}/accept`
+        : `/api/invitations/${encodedToken}/respond`;
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action }),
       });
       const json = await res.json();
       if (!res.ok) {
-        toast.error(json.error || "Could not process invitation.");
+        const message = typeof json.error === "string" ? json.error : json.error?.message;
+        toast.error(message || "Could not process invitation.");
         return;
       }
 

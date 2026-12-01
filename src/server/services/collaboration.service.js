@@ -5,6 +5,7 @@ import { AuthorizationError, BadRequestError, NotFoundError } from "@/lib/errors
 import { recordAuditLog, createNotification } from "@/lib/audit";
 import { publishTripEvent } from "@/lib/realtime";
 import { sendTripInvitationEmail } from "@/lib/email";
+import { getTripInviteUrl } from "@/lib/app-url";
 import { generateSecureToken, hashToken } from "@/server/security/tokens";
 import { collaborationRepository } from "@/server/repositories/collaboration.repository";
 
@@ -88,17 +89,16 @@ export const collaborationService = {
       },
     });
 
-    const baseUrl = originUrl || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-    const inviteUrl = `${baseUrl}/trips/invite/${rawToken}`;
+    const inviteUrl = getTripInviteUrl(rawToken, originUrl);
 
     if (input.email) {
-      await sendTripInvitationEmail(
-        input.email,
-        user.name || user.email,
-        trip.title,
-        rawToken,
-        input.role
-      );
+      await sendTripInvitationEmail({
+        to: invitation.email,
+        inviterName: user.name || user.email,
+        tripTitle: trip.title,
+        role: input.role,
+        inviteUrl,
+      });
     }
 
     await recordAuditLog({
