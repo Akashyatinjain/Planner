@@ -1,5 +1,12 @@
 import { z } from "zod";
 import { optionalSafeExternalUrlSchema } from "@/server/security/url-validator";
+import { clockTime } from "@/schemas/trip.schema";
+
+export const itineraryGenerateSchema = z.object({
+  dayNumber: z.number().int().min(1).nullable().optional(),
+  arrivalTime: clockTime,
+  departureTime: clockTime,
+});
 
 export const itineraryPatchSchema = z.object({
   summary: z.string().max(1500).nullable().optional(),

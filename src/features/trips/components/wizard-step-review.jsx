@@ -3,6 +3,7 @@
 import { Check, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import { ArrivalDepartureBox } from "@/features/trips/components/arrival-departure-box";
 import { formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
@@ -17,6 +18,7 @@ const PIPELINE_STEPS = [
 
 export function WizardStepReview({
   form,
+  updateForm,
   durationDays,
   totalGroupBudget,
   perPersonBudget,
@@ -66,6 +68,10 @@ export function WizardStepReview({
           <p>
             <strong>Dates:</strong> {form.startDate} to {form.endDate} ({durationDays} days
             {form.flexibleDates ? ", flexible" : ""})
+          </p>
+          <p>
+            <strong>Destination Arrival / Leaving:</strong>{" "}
+            {form.arrivalTime || "Flexible arrival"} → {form.departureTime || "Flexible departure"}
           </p>
           <p>
             <strong>Party:</strong> {form.adultsCount} adults, {form.childrenCount} children (
@@ -130,6 +136,20 @@ export function WizardStepReview({
           )}
         </div>
       </div>
+
+      <ArrivalDepartureBox
+        arrivalId="review-arrival-time"
+        departureId="review-departure-time"
+        arrivalTime={form.arrivalTime || ""}
+        departureTime={form.departureTime || ""}
+        onArrivalChange={(val) => updateForm?.({ arrivalTime: val })}
+        onDepartureChange={(val) => updateForm?.({ departureTime: val })}
+        transportModes={form.transportModes}
+        isSameDay={Boolean(form.startDate && form.endDate && form.startDate === form.endDate)}
+        disabled={generating || !updateForm}
+        title="Arrival & Leaving Times Before Preparing Itinerary"
+        description="Confirm when you reach the destination on Day 1 and when you leave on the final day before generating your schedule."
+      />
 
       {generating && (
         <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5 dark:border-emerald-900 dark:bg-emerald-950/40">

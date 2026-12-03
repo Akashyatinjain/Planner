@@ -18,6 +18,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ArrivalDepartureBox } from "@/features/trips/components/arrival-departure-box";
 import { CURRENCIES } from "@/lib/constants";
 
 export function TripSettingsForm({ trip, role }) {
@@ -33,6 +34,8 @@ export function TripSettingsForm({ trip, role }) {
   const [totalBudget, setTotalBudget] = useState(String(trip.totalBudget));
   const [startDate, setStartDate] = useState(new Date(trip.startDate).toISOString().split("T")[0]);
   const [endDate, setEndDate] = useState(new Date(trip.endDate).toISOString().split("T")[0]);
+  const [arrivalTime, setArrivalTime] = useState(trip.arrivalTime || "");
+  const [departureTime, setDepartureTime] = useState(trip.departureTime || "");
   const [saving, setSaving] = useState(false);
 
   const [shareEnabled, setShareEnabled] = useState(Boolean(trip.shareEnabled));
@@ -56,6 +59,8 @@ export function TripSettingsForm({ trip, role }) {
           totalBudget: Number(totalBudget),
           startDate,
           endDate,
+          arrivalTime: arrivalTime || null,
+          departureTime: departureTime || null,
           expectedVersion: trip.version,
         }),
       });
@@ -222,6 +227,18 @@ export function TripSettingsForm({ trip, role }) {
                 </Select>
               </div>
             </div>
+
+            <ArrivalDepartureBox
+              arrivalId="settings-arrival-time"
+              departureId="settings-departure-time"
+              arrivalTime={arrivalTime}
+              departureTime={departureTime}
+              onArrivalChange={setArrivalTime}
+              onDepartureChange={setDepartureTime}
+              transportModes={trip.transportModes}
+              isSameDay={Boolean(startDate && endDate && startDate === endDate)}
+              disabled={!canEdit}
+            />
 
             {canEdit && (
               <div className="flex justify-end pt-2">

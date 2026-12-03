@@ -10,7 +10,7 @@ export const calendarDateSchema = z.string().trim().refine((value) => {
 
 const latitude = z.number().min(-90).max(90).nullable().optional();
 const longitude = z.number().min(-180).max(180).nullable().optional();
-const clockTime = z.union([z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Enter a valid time."), z.literal("")])
+export const clockTime = z.union([z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Enter a valid time."), z.literal("")])
   .transform((value) => value || null).nullable().optional();
 export const MAX_BUDGET_MAJOR = 9_999_999_999.99;
 const positiveBudget = z.coerce.number().finite().positive("Budget must be greater than 0").max(MAX_BUDGET_MAJOR);
@@ -113,10 +113,19 @@ const tripFields = z.object({
   status: tripStatusSchema.optional().default("PLANNING"),
 });
 
-export const tripCreateSchema = tripFields.refine(
-  ({ startDate, endDate }) => endDate >= startDate,
-  { message: "Return date cannot be earlier than departure date.", path: ["endDate"] }
-);
+export const tripCreateSchema = tripFields
+  .refine(
+    ({ startDate, endDate }) => endDate >= startDate,
+    { message: "Return date cannot be earlier than departure date.", path: ["endDate"] }
+  )
+  .refine(
+    ({ startDate, endDate, arrivalTime, departureTime }) =>
+      !(startDate === endDate && arrivalTime && departureTime && departureTime <= arrivalTime),
+    {
+      message: "Leaving time must be later than arrival time on a single-day trip.",
+      path: ["departureTime"],
+    }
+  );
 
 export const tripUpdateSchema = tripFields.partial().extend({
   summary: z.string().max(1500).nullable().optional(),

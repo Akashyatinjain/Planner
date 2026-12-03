@@ -95,3 +95,52 @@ it("enqueues 202 itinerary generation job, polls progress, and retries safely on
     "/api/v1/generation-jobs/job-1",
   ]);
 });
+
+it("lets user set destination arrival and leaving times right before preparing the itinerary", async () => {
+  useWizardStore.setState({
+    step: 5,
+    draftTripId: null,
+    draftVersion: 1,
+    form: {
+      ...useWizardStore.getState().form,
+      title: "Timing Test Trip",
+      originName: "Mumbai",
+      destinationName: "Jaipur",
+      startDate: "2026-12-20",
+      endDate: "2026-12-23",
+      interests: TRAVEL_INTERESTS,
+    },
+  });
+
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce({
+      ok: true,
+      headers: new Headers(),
+      json: async () => ({ success: true, data: { trip: { id: "timed-trip", version: 1 } } }),
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 202,
+      headers: new Headers(),
+      json: async () => ({
+        success: true,
+        data: { job: { id: "job-timed", status: "COMPLETED", currentStage: "COMPLETED", progressPct: 100 } },
+      }),
+    });
+  vi.stubGlobal("fetch", fetchMock);
+
+  render(<TripWizard />);
+  fireEvent.change(screen.getByLabelText(/Reaching Destination At/i), {
+    target: { value: "11:15" },
+  });
+  fireEvent.change(screen.getByLabelText(/Leaving Destination At/i), {
+    target: { value: "19:30" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Generate AI Itinerary" }));
+
+  await waitFor(() => expect(pushMock).toHaveBeenCalledWith("/trips/timed-trip/itinerary"));
+  const submittedTrip = JSON.parse(fetchMock.mock.calls[0][1].body);
+  expect(submittedTrip.arrivalTime).toBe("11:15");
+  expect(submittedTrip.departureTime).toBe("19:30");
+});

@@ -51,7 +51,11 @@ export const itineraryService = {
     };
   },
 
-  async startGeneration(tripId, userId, { dayNumber = null, idempotencyKey = null } = {}) {
+  async startGeneration(
+    tripId,
+    userId,
+    { dayNumber = null, arrivalTime = undefined, departureTime = undefined, idempotencyKey = null } = {}
+  ) {
     const { trip } = await requireTripAccess(tripId, "EDITOR");
     if (trip.durationDays > MAX_ITINERARY_DAYS) {
       throw new BadRequestError(`The planner supports up to ${MAX_ITINERARY_DAYS} days. Shorten the trip dates before generating.`);
@@ -59,6 +63,24 @@ export const itineraryService = {
     if (dayNumber !== null && (!Number.isInteger(dayNumber) || dayNumber < 1 || dayNumber > trip.durationDays)) {
       throw new BadRequestError("Choose a day within the trip dates.");
     }
+
+    if (arrivalTime !== undefined || departureTime !== undefined) {
+      const nextArrival = arrivalTime !== undefined ? arrivalTime : trip.arrivalTime;
+      const nextDeparture = departureTime !== undefined ? departureTime : trip.departureTime;
+      if (trip.durationDays === 1 && nextArrival && nextDeparture && nextDeparture <= nextArrival) {
+        throw new BadRequestError(
+          "Leaving time must be later than destination arrival time on a single-day trip."
+        );
+      }
+      await prisma.trip.update({
+        where: { id: tripId },
+        data: {
+          ...(arrivalTime !== undefined ? { arrivalTime } : {}),
+          ...(departureTime !== undefined ? { departureTime } : {}),
+        },
+      });
+    }
+
     return enqueueItineraryGeneration({
       tripId,
       userId,
@@ -199,7 +221,19 @@ export const itineraryService = {
     });
 
     // Re-compute monotonic schedule times cleanly after route reordering when unlocked
-    let cursorMin = parseTimeToMinutes(trip.preferredWakeTime) ?? 8 * 60 + 30;
+    const airportTransfer = trip.transportModes?.includes("FLIGHT");
+    const arrivalFloorMin =
+      day.dayNumber === 1 && trip.arrivalTime
+        ? (parseTimeToMinutes(trip.arrivalTime) ?? 0) + (airportTransfer ? 90 : 45)
+        : 0;
+    const departureCeilingMin =
+      day.dayNumber === trip.durationDays && trip.departureTime
+        ? (parseTimeToMinutes(trip.departureTime) ?? 23 * 60 + 30) - (airportTransfer ? 150 : 60)
+        : 23 * 60 + 30;
+    let cursorMin = Math.max(
+      parseTimeToMinutes(trip.preferredWakeTime) ?? 8 * 60 + 30,
+      arrivalFloorMin
+    );
     const rescheduled = optResult.orderedStops.map((act, idx) => {
       if (act.isLocked) {
         const end = parseTimeToMinutes(act.endTime);
@@ -207,9 +241,9 @@ export const itineraryService = {
         return { ...act, sortOrder: idx };
       }
       const gap = idx > 0 ? Math.max(0, act.travelTimeFromPrevMin || 0) : 0;
-      const startMin = Math.max(cursorMin + gap, 8 * 60);
+      const startMin = Math.max(cursorMin + gap, Math.max(8 * 60, arrivalFloorMin));
       const dur = Math.max(30, act.durationMinutes || 60);
-      const endMin = Math.min(23 * 60 + 30, startMin + dur);
+      const endMin = Math.min(Math.max(startMin + 30, departureCeilingMin), startMin + dur);
       cursorMin = endMin + 10;
       return {
         ...act,

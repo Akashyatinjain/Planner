@@ -1,7 +1,6 @@
 "use client";
 
-import { apiAction } from "@/lib/api-action";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   DndContext,
@@ -30,7 +29,6 @@ import {
   ChevronUp,
   Clock,
   Compass,
-  Download,
   ExternalLink,
   FileDown,
   GripVertical,
@@ -71,15 +69,16 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { LazyTripMap } from "@/components/maps/lazy-trip-map";
+import { TripMap } from "@/components/maps/trip-map";
 import { TripCostEstimate } from "@/components/budget/trip-cost-estimate";
 import { WeatherWidget } from "@/components/weather/weather-widget";
 import { EmptyState } from "@/components/empty-state";
 import { AlternativesDialog } from "@/features/itinerary/components/alternatives-dialog";
+import { ArrivalDepartureBox } from "@/features/trips/components/arrival-departure-box";
 import { apiRequest } from "@/lib/api-client";
 import { detectItineraryConflicts } from "@/lib/ai/schemas";
 import { downloadItineraryPdf } from "@/lib/export-pdf";
-import { formatMoney, isActivityCostUnknown } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { useTripRealtime } from "@/lib/use-trip-realtime";
 import { cn } from "@/lib/utils";
 
@@ -99,7 +98,9 @@ function SortableActivityCard({
   onMoveToDay,
   onKeyboardReorder,
 }) {
-  const unknownPrice = isActivityCostUnknown(activity);
+  const unknownPrice = Number(activity.estimatedCost) === 0 &&
+    (/unknown|unless verified/i.test(activity.costBasis || "") ||
+      (!activity.costBasis && !["FOOD", "ACCOMMODATION", "TRANSPORTATION"].includes(activity.activityType)));
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: activity.id,
     disabled: !canEdit,
@@ -340,17 +341,14 @@ export function ItineraryWorkspace({
   trip,
   initialDays,
   budgetSummary,
-  planningNotes = [],
   accommodations = [],
   canEdit,
   currentUser,
-  realtimeEnabled,
 }) {
   const router = useRouter();
   const [days, setDays] = useState(initialDays);
   const [undoStack, setUndoStack] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
-  const savingOrder = useRef(false);
   const [selectedActivityId, setSelectedActivityId] = useState(null);
   const [alternativesDayId, setAlternativesDayId] = useState(null);
   const [expandedDays, setExpandedDays] = useState(() =>
@@ -359,6 +357,19 @@ export function ItineraryWorkspace({
   const [selectedMapDay, setSelectedMapDay] = useState(null);
   const [generating, setGenerating] = useState(false);
   const [regeneratingDay, setRegeneratingDay] = useState(null);
+  const [prepareDialogOpen, setPrepareDialogOpen] = useState(false);
+  const [arrivalTime, setArrivalTime] = useState(trip.arrivalTime || "");
+  const [departureTime, setDepartureTime] = useState(trip.departureTime || "");
+
+  const isSameDayTrip = useMemo(() => {
+    const startKey =
+      trip.localStartDate ||
+      (trip.startDate ? new Date(trip.startDate).toISOString().slice(0, 10) : "");
+    const endKey =
+      trip.localEndDate ||
+      (trip.endDate ? new Date(trip.endDate).toISOString().slice(0, 10) : "");
+    return Boolean(startKey && endKey && startKey === endKey);
+  }, [trip.localStartDate, trip.localEndDate, trip.startDate, trip.endDate]);
 
   // Dialog states
   const [activityModalOpen, setActivityModalOpen] = useState(false);
@@ -387,7 +398,7 @@ export function ItineraryWorkspace({
       toast.info("A collaborator updated the itinerary — refreshing.");
       router.refresh();
     }
-  }, realtimeEnabled);
+  });
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -440,11 +451,19 @@ export function ItineraryWorkspace({
   }
 
   async function handleGenerateFull() {
+    if (isSameDayTrip && arrivalTime && departureTime && departureTime <= arrivalTime) {
+      toast.error("Leaving time must be later than reaching destination time on a single-day trip.");
+      return;
+    }
+    setPrepareDialogOpen(false);
     setGenerating(true);
     try {
       const { data } = await apiRequest(`/api/v1/trips/${trip.id}/itinerary/generate`, {
         method: "POST",
-        body: JSON.stringify({}),
+        body: JSON.stringify({
+          arrivalTime: arrivalTime || null,
+          departureTime: departureTime || null,
+        }),
       });
       if (data?.job?.id && data.job.status !== "COMPLETED") {
         await pollGenerationJob(data.job.id);
@@ -518,8 +537,9 @@ export function ItineraryWorkspace({
     setSavingActivity(true);
     try {
       if (editingActivity) {
-        const result = await apiAction(`/api/trips/${trip.id}/activities/${editingActivity.id}`, {
+        const res = await fetch(`/api/trips/${trip.id}/activities/${editingActivity.id}`, {
           method: "PATCH",
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             ...formState,
             durationMinutes: Number(formState.durationMinutes),
@@ -527,8 +547,12 @@ export function ItineraryWorkspace({
             expectedVersion: editingActivity.version,
           }),
         });
-        if (!result) return;
-        const updated = result.data.activity;
+        const json = await res.json();
+        if (!res.ok) {
+          toast.error(json.error || "Update failed.");
+          return;
+        }
+        const updated = json.data.activity;
         setDays((prev) =>
           prev.map((d) => ({
             ...d,
@@ -537,8 +561,9 @@ export function ItineraryWorkspace({
         );
         toast.success("Activity updated!");
       } else {
-        const result = await apiAction(`/api/trips/${trip.id}/activities`, {
+        const res = await fetch(`/api/trips/${trip.id}/activities`, {
           method: "POST",
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             dayId: targetDayId,
             ...formState,
@@ -546,8 +571,12 @@ export function ItineraryWorkspace({
             estimatedCost: Number(formState.estimatedCost),
           }),
         });
-        if (!result) return;
-        const created = result.data.activity;
+        const json = await res.json();
+        if (!res.ok) {
+          toast.error(json.error || "Could not add activity.");
+          return;
+        }
+        const created = json.data.activity;
         setDays((prev) =>
           prev.map((d) =>
             d.id === targetDayId ? { ...d, activities: [...d.activities, created] } : d
@@ -563,163 +592,207 @@ export function ItineraryWorkspace({
   }
 
   async function handleToggleComplete(activity) {
-    const result = await apiAction(`/api/trips/${trip.id}/activities/${activity.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ isCompleted: !activity.isCompleted }),
-    });
-    if (!result) return;
-    setDays((current) =>
-      current.map((day) => ({
-        ...day,
-        activities: day.activities.map((item) =>
-          item.id === activity.id
-            ? { ...item, isCompleted: result.data.activity.isCompleted }
-            : item
+    const prevDays = days;
+    setDays((curr) =>
+      curr.map((d) => ({
+        ...d,
+        activities: d.activities.map((a) =>
+          a.id === activity.id ? { ...a, isCompleted: !a.isCompleted } : a
         ),
       }))
     );
+
+    const res = await fetch(`/api/trips/${trip.id}/activities/${activity.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isCompleted: !activity.isCompleted }),
+    });
+    if (!res.ok) {
+      setDays(prevDays);
+      toast.error("Failed to update status.");
+    }
   }
 
   async function handleToggleLock(activity) {
-    const result = await apiAction(`/api/trips/${trip.id}/activities/${activity.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ isLocked: !activity.isLocked }),
-    });
-    if (!result) return;
-    const { isLocked } = result.data.activity;
-    setDays((current) =>
-      current.map((day) => ({
-        ...day,
-        activities: day.activities.map((item) =>
-          item.id === activity.id ? { ...item, isLocked } : item
+    const prevDays = days;
+    setDays((curr) =>
+      curr.map((d) => ({
+        ...d,
+        activities: d.activities.map((a) =>
+          a.id === activity.id ? { ...a, isLocked: !a.isLocked } : a
         ),
       }))
     );
-    toast.success(isLocked ? "Activity locked from auto-reorder" : "Activity unlocked");
+
+    const res = await fetch(`/api/trips/${trip.id}/activities/${activity.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isLocked: !activity.isLocked }),
+    });
+    if (!res.ok) {
+      setDays(prevDays);
+      toast.error("Failed to toggle lock.");
+    } else {
+      toast.success(!activity.isLocked ? "Activity locked from auto-reorder" : "Activity unlocked");
+    }
   }
 
   async function handleDeleteActivity(activity) {
     if (!window.confirm(`Remove "${activity.title}"?`)) return;
-
-    const result = await apiAction(`/api/trips/${trip.id}/activities/${activity.id}`, {
-      method: "DELETE",
-    });
-    if (!result) return;
-    setDays((current) =>
-      current.map((day) => ({
-        ...day,
-        activities: day.activities.filter((item) => item.id !== activity.id),
+    const prevDays = days;
+    setDays((curr) =>
+      curr.map((d) => ({
+        ...d,
+        activities: d.activities.filter((a) => a.id !== activity.id),
       }))
     );
-    toast.success("Activity removed.");
-    router.refresh();
+
+    const res = await fetch(`/api/trips/${trip.id}/activities/${activity.id}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      setDays(prevDays);
+      toast.error("Could not delete activity.");
+    } else {
+      toast.success("Activity removed.");
+      router.refresh();
+    }
   }
 
   async function handleMoveToDay(activity, newDayId) {
     if (activity.dayId === newDayId) return;
+    const prevDays = days;
     const targetDay = days.find((d) => d.id === newDayId);
     if (!targetDay) return;
 
-    const result = await apiAction(`/api/v1/trips/${trip.id}/activities/reorder`, {
-      method: "POST",
-      body: JSON.stringify({
-        dayId: activity.dayId,
-        targetDayId: newDayId,
-        activityId: activity.id,
-        orderedActivityIds: [...targetDay.activities.map((item) => item.id), activity.id],
-      }),
-    });
-    if (!result) return;
-    setDays((current) =>
-      current.map((day) => {
-        const activities = day.activities.filter((item) => item.id !== activity.id);
-        return {
-          ...day,
-          activities: day.id === newDayId ? [...activities, { ...activity, dayId: newDayId }] : activities,
-        };
+    setDays((curr) =>
+      curr.map((d) => {
+        if (d.id === activity.dayId) {
+          return { ...d, activities: d.activities.filter((a) => a.id !== activity.id) };
+        }
+        if (d.id === newDayId) {
+          return {
+            ...d,
+            activities: [...d.activities, { ...activity, dayId: newDayId }],
+          };
+        }
+        return d;
       })
     );
-    toast.success(`Moved to Day ${targetDay.dayNumber}`);
-    router.refresh();
+
+    try {
+      await apiRequest(`/api/v1/trips/${trip.id}/activities/reorder`, {
+        method: "POST",
+        body: JSON.stringify({
+          dayId: activity.dayId,
+          targetDayId: newDayId,
+          activityId: activity.id,
+          orderedActivityIds: [...targetDay.activities.map((a) => a.id), activity.id],
+        }),
+      });
+      toast.success(`Moved to Day ${targetDay.dayNumber}`);
+      router.refresh();
+    } catch {
+      setDays(prevDays);
+      toast.error("Could not move activity.");
+    }
   }
 
-  async function saveDayOrder(dayId, orderedIds) {
-    if (savingOrder.current) return false;
-    const day = days.find((item) => item.id === dayId);
-    const currentIds = new Set(day?.activities.map((activity) => activity.id));
-    if (currentIds.size !== orderedIds.length || orderedIds.some((id) => !currentIds.has(id))) {
-      toast.error("The activities on this day changed. Reload the itinerary and try again.");
-      return false;
-    }
+  function recordSnapshot(nextDays) {
+    setUndoStack((prev) => [...prev.slice(-9), days]);
+    setRedoStack([]);
+    setDays(nextDays);
+  }
 
-    savingOrder.current = true;
-    try {
-      const result = await apiAction(`/api/v1/trips/${trip.id}/activities/reorder`, {
-        method: "POST",
-        body: JSON.stringify({ dayId, orderedActivityIds: orderedIds }),
-      });
-      if (!result) return false;
-      const positions = new Map(orderedIds.map((id, index) => [id, index]));
-      setDays((current) =>
-        current.map((item) => {
-          if (item.id !== dayId) return item;
-          const sorted = [...item.activities].sort(
-            (a, b) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity)
-          );
-          return { ...item, activities: sorted.map((activity, sortOrder) => ({ ...activity, sortOrder })) };
-        })
-      );
-      return true;
-    } finally {
-      savingOrder.current = false;
-    }
+  async function syncDayOrderToServer(dayId, orderedActivities) {
+    await apiRequest(`/api/v1/trips/${trip.id}/activities/reorder`, {
+      method: "POST",
+      body: JSON.stringify({
+        dayId,
+        orderedActivityIds: orderedActivities.map((a) => a.id),
+      }),
+    });
   }
 
   async function handleKeyboardReorder(dayId, fromIdx, toIdx) {
     const day = days.find((d) => d.id === dayId);
-    if (!day || fromIdx < 0 || toIdx < 0 || toIdx >= day.activities.length) return;
-    const before = day.activities.map((activity) => activity.id);
-    const after = arrayMove(before, fromIdx, toIdx);
-    if (!(await saveDayOrder(dayId, after))) return;
-
-    setUndoStack((previous) => [...previous.slice(-9), { dayId, before, after }]);
-    setRedoStack([]);
+    if (!day || toIdx < 0 || toIdx >= day.activities.length) return;
+    const reordered = arrayMove(day.activities, fromIdx, toIdx).map((a, idx) => ({
+      ...a,
+      sortOrder: idx,
+    }));
+    const prevDays = days;
+    recordSnapshot(days.map((d) => (d.id === dayId ? { ...d, activities: reordered } : d)));
+    try {
+      await syncDayOrderToServer(dayId, reordered);
+    } catch {
+      setDays(prevDays);
+      toast.error("Failed to persist activity order.");
+    }
   }
 
   async function handleUndo() {
-    const entry = undoStack[undoStack.length - 1];
-    if (!entry || !(await saveDayOrder(entry.dayId, entry.before))) return;
-    setUndoStack((stack) => stack.slice(0, -1));
-    setRedoStack((stack) => [...stack, entry]);
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setRedoStack((r) => [...r, days]);
+    setDays(previous);
+    for (const day of previous) {
+      if (day.activities.length > 0) {
+        await syncDayOrderToServer(day.id, day.activities).catch(() => { });
+      }
+    }
     toast.info("Reverted last reorder change");
   }
 
   async function handleRedo() {
-    const entry = redoStack[redoStack.length - 1];
-    if (!entry || !(await saveDayOrder(entry.dayId, entry.after))) return;
-    setRedoStack((stack) => stack.slice(0, -1));
-    setUndoStack((stack) => [...stack, entry]);
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setUndoStack((s) => [...s, days]);
+    setDays(next);
+    for (const day of next) {
+      if (day.activities.length > 0) {
+        await syncDayOrderToServer(day.id, day.activities).catch(() => { });
+      }
+    }
     toast.info("Reapplied reorder change");
   }
 
   async function handleDragEnd(dayId, event) {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    const day = days.find((item) => item.id === dayId);
+
+    const day = days.find((d) => d.id === dayId);
     if (!day) return;
 
-    const fromIdx = day.activities.findIndex((item) => item.id === active.id);
-    const toIdx = day.activities.findIndex((item) => item.id === over.id);
-    if (toIdx !== -1) await handleKeyboardReorder(dayId, fromIdx, toIdx);
+    const oldIndex = day.activities.findIndex((a) => a.id === active.id);
+    const newIndex = day.activities.findIndex((a) => a.id === over.id);
+    if (oldIndex === -1 || newIndex === -1) return;
+
+    const reordered = arrayMove(day.activities, oldIndex, newIndex).map((a, idx) => ({
+      ...a,
+      sortOrder: idx,
+    }));
+
+    const prevDays = days;
+    recordSnapshot(days.map((d) => (d.id === dayId ? { ...d, activities: reordered } : d)));
+
+    try {
+      await syncDayOrderToServer(dayId, reordered);
+    } catch {
+      setDays(prevDays);
+      toast.error("Failed to persist new order.");
+    }
   }
 
   async function openVersionsDialog() {
     setVersionsOpen(true);
     setLoadingVersions(true);
     try {
-      const result = await apiAction(`/api/trips/${trip.id}/versions`);
-      if (result) setVersions(result.data?.versions || []);
-      else setVersionsOpen(false);
+      const res = await fetch(`/api/trips/${trip.id}/versions`);
+      const json = await res.json();
+      setVersions(json?.data?.versions || []);
     } finally {
       setLoadingVersions(false);
     }
@@ -741,18 +814,19 @@ export function ItineraryWorkspace({
   }
 
   async function handleQuickShare() {
-    const result = await apiAction(`/api/trips/${trip.id}/share`, {
+    const res = await fetch(`/api/trips/${trip.id}/share`, {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ enabled: true }),
     });
-    if (!result) return;
-    const url = `${window.location.origin}/share/${result.data.shareToken}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      toast.success("Read-only itinerary link copied to clipboard!");
-    } catch {
-      toast.error("Share link created. Open trip settings to copy it.");
+    const json = await res.json();
+    if (!res.ok) {
+      toast.error(json.error || "Could not create share link.");
+      return;
     }
+    const url = `${window.location.origin}/share/${json.data.shareToken}`;
+    await navigator.clipboard.writeText(url);
+    toast.success("Read-only itinerary link copied to clipboard!");
   }
 
   const timelinePanel = (
@@ -770,33 +844,41 @@ export function ItineraryWorkspace({
         </div>
       )}
 
-      {planningNotes.length > 0 && (
-        <details className="rounded-xl border border-border bg-card px-4 py-3 text-sm">
-          <summary className="cursor-pointer font-medium">Schedule adjustments</summary>
-          <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-muted-foreground">
-            {planningNotes.map((note) => <li key={note}>{note}</li>)}
-          </ul>
-        </details>
-      )}
-
       {days.length === 0 ? (
-        <EmptyState
-          icon={Sparkles}
-          title="No itinerary generated yet"
-          description="Generate a day-by-day plan with places to explore, transfer times and a group budget."
-          action={
-            canEdit && (
-              <Button onClick={handleGenerateFull} disabled={generating} className="gap-2">
-                {generating ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Sparkles className="h-4 w-4" />
-                )}
-                Generate AI Itinerary
-              </Button>
-            )
-          }
-        />
+        <div className="space-y-4">
+          {canEdit && (
+            <ArrivalDepartureBox
+              arrivalId="workspace-empty-arrival"
+              departureId="workspace-empty-departure"
+              arrivalTime={arrivalTime}
+              departureTime={departureTime}
+              onArrivalChange={setArrivalTime}
+              onDepartureChange={setDepartureTime}
+              transportModes={trip.transportModes}
+              isSameDay={isSameDayTrip}
+              disabled={generating}
+              title="Before Preparing Your Itinerary — Arrival & Leaving Times"
+              description="Enter what time you reach the destination on Day 1 and what time you leave on the final day so stops fit your transit schedule."
+            />
+          )}
+          <EmptyState
+            icon={Sparkles}
+            title="No itinerary generated yet"
+            description="Generate a day-by-day plan with places to explore, transfer times and a group budget."
+            action={
+              canEdit && (
+                <Button onClick={handleGenerateFull} disabled={generating} className="gap-2">
+                  {generating ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-4 w-4" />
+                  )}
+                  Generate AI Itinerary
+                </Button>
+              )
+            }
+          />
+        </div>
       ) : (
         days.map((day) => {
           const isExpanded = expandedDays.has(day.dayNumber);
@@ -969,7 +1051,7 @@ export function ItineraryWorkspace({
           </Button>
         )}
       </div>
-      <LazyTripMap
+      <TripMap
         destinationLat={trip.destinationLat}
         destinationLng={trip.destinationLng}
         destinationName={trip.destinationName}
@@ -1042,7 +1124,7 @@ export function ItineraryWorkspace({
             <Button
               type="button"
               size="sm"
-              onClick={handleGenerateFull}
+              onClick={() => setPrepareDialogOpen(true)}
               disabled={generating}
               className="flex-1 gap-1.5 sm:flex-none"
             >
@@ -1277,6 +1359,48 @@ export function ItineraryWorkspace({
           </div>
         </DialogContent>
       </Dialog>
+
+      <Dialog open={prepareDialogOpen} onOpenChange={setPrepareDialogOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Confirm Arrival &amp; Leaving Times</DialogTitle>
+            <DialogDescription>
+              Set when you reach the destination and when you leave before preparing the fresh itinerary.
+            </DialogDescription>
+          </DialogHeader>
+          <ArrivalDepartureBox
+            arrivalId="regenerate-dialog-arrival"
+            departureId="regenerate-dialog-departure"
+            arrivalTime={arrivalTime}
+            departureTime={departureTime}
+            onArrivalChange={setArrivalTime}
+            onDepartureChange={setDepartureTime}
+            transportModes={trip.transportModes}
+            isSameDay={isSameDayTrip}
+            disabled={generating}
+            title="Transit Schedule Window"
+            description="Day 1 and the final day will be scheduled strictly within these arrival and departure windows."
+          />
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button type="button" variant="outline" onClick={() => setPrepareDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={handleGenerateFull}
+              disabled={
+                generating ||
+                Boolean(isSameDayTrip && arrivalTime && departureTime && departureTime <= arrivalTime)
+              }
+              className="gap-2"
+            >
+              {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+              Prepare &amp; Generate Itinerary
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <AlternativesDialog
         open={Boolean(alternativesDayId)}
         onOpenChange={(open) => {

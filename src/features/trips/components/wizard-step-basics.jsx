@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { MapPin, Plus, Trash2 } from "lucide-react";
 import { LocationAutocomplete } from "@/components/wizard/location-autocomplete";
+import { ArrivalDepartureBox } from "@/features/trips/components/arrival-departure-box";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -180,6 +181,17 @@ export function WizardStepBasics({ form, updateForm, durationDays, totalTravelle
           />
         </div>
       </div>
+
+      <ArrivalDepartureBox
+        arrivalId="wizard-step1-arrival"
+        departureId="wizard-step1-departure"
+        arrivalTime={form.arrivalTime || ""}
+        departureTime={form.departureTime || ""}
+        onArrivalChange={(val) => updateForm({ arrivalTime: val })}
+        onDepartureChange={(val) => updateForm({ departureTime: val })}
+        transportModes={form.transportModes}
+        isSameDay={Boolean(form.startDate && form.endDate && form.startDate === form.endDate)}
+      />
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="flex items-center justify-between rounded-xl border border-border p-3.5">

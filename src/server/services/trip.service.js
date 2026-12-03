@@ -335,6 +335,22 @@ export const tripService = {
       patchData.durationDays = calculateDurationDays(start, end);
     }
 
+    const effectiveDuration = patchData.durationDays ?? trip.durationDays;
+    const effectiveArrival =
+      patchData.arrivalTime !== undefined ? patchData.arrivalTime : trip.arrivalTime;
+    const effectiveDeparture =
+      patchData.departureTime !== undefined ? patchData.departureTime : trip.departureTime;
+    if (
+      effectiveDuration === 1 &&
+      effectiveArrival &&
+      effectiveDeparture &&
+      effectiveDeparture <= effectiveArrival
+    ) {
+      throw new BadRequestError(
+        "Leaving time must be later than arrival time on a single-day trip."
+      );
+    }
+
     const updated = await tripRepository.updateOptimistic(
       tripId,
       expectedVersion ?? trip.version,
@@ -418,6 +434,8 @@ export const tripService = {
           placesToAvoid: source.placesToAvoid,
           maxDailyTravelMinutes: source.maxDailyTravelMinutes,
           preferredWakeTime: source.preferredWakeTime,
+          arrivalTime: source.arrivalTime,
+          departureTime: source.departureTime,
           additionalInstructions: source.additionalInstructions,
           status: "PLANNING",
           ownerId: userId,

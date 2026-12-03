@@ -96,6 +96,15 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
         toast.error("Please enter valid departure and return dates.");
         return false;
       }
+      if (
+        form.startDate === form.endDate &&
+        form.arrivalTime &&
+        form.departureTime &&
+        form.departureTime <= form.arrivalTime
+      ) {
+        toast.error("Leaving time must be later than destination arrival time on a single-day trip.");
+        return false;
+      }
       if (Number(form.adultsCount) < 1) {
         toast.error("At least 1 adult traveller is required.");
         return false;
@@ -349,6 +358,7 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
           {step === 5 && (
             <WizardStepReview
               form={form}
+              updateForm={updateForm}
               durationDays={durationDays}
               totalGroupBudget={totalGroupBudget}
               perPersonBudget={perPersonBudget}
