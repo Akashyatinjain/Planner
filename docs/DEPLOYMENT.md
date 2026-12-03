@@ -22,6 +22,10 @@ External provider keys (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `GEOAPIFY_API_KEY`, 
 
 ### Vercel and Google sign-in
 
+Apply pending Prisma migrations to the database used by Vercel Production before deploying. Use `npm run db:migrate:status` to check migration history and `npm run db:migrate:deploy` to apply pending migrations. The Vercel production build checks migration status before compiling.
+
+If a release is already serving and `/api/v1/health` returns `database: schema_missing`, apply the pending migrations to that database and check the endpoint again. A healthy database check returns `database: connected`.
+
 The production defaults in `.env.production` use `https://tripcraft-ai-dun.vercel.app` for `APP_URL`, `NEXT_PUBLIC_APP_URL`, and `AUTH_URL`. Set any overrides in Vercel's Production environment to that same origin and redeploy. For a preview deployment or a self-hosted build, set all three variables to that environment's origin. Local development reads the localhost values in `.env`.
 
 Add `https://tripcraft-ai-dun.vercel.app/api/auth/callback/google` to the Google OAuth client's authorized redirect URIs. Use `http://localhost:3000/api/auth/callback/google` for local development.
