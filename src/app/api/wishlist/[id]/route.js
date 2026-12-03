@@ -1,9 +1,11 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 
-export async function DELETE(_request, { params }) {
+export async function DELETE(request, { params }) {
   try {
+    verifyOriginCsrf(request);
     const session = await auth();
     if (!session?.user?.id) {
       return apiError("Authentication required to modify saved destinations.", 401);

@@ -1,7 +1,7 @@
 import { routesIntegrationService } from "@/server/integrations/maps/routes.service";
 
-export async function fetchDistanceDurationMatrix(points, mode = "DRIVING") {
-  return routesIntegrationService.computeMatrix(points, mode);
+export async function fetchDistanceDurationMatrix(points, mode = "DRIVING", context) {
+  return routesIntegrationService.computeMatrix(points, mode, context);
 }
 
 export async function fetchRoutePolyline(points, mode = "DRIVING") {
@@ -26,7 +26,8 @@ function routeTotals(order, distancesKm, durationsMin) {
  * strictly preserving locked activities at their fixed slot indices.
  */
 export async function optimizeDayActivities(activities, options = {}) {
-  const mode = options.mode || "DRIVING";
+  const { mode = "DRIVING", tripId, userId } = options;
+  const context = { tripId, userId };
 
   const routable = activities.filter(
     (a) =>
@@ -37,7 +38,7 @@ export async function optimizeDayActivities(activities, options = {}) {
   );
 
   if (routable.length < 3) {
-    const matrix = await fetchDistanceDurationMatrix(routable, mode);
+    const matrix = await fetchDistanceDurationMatrix(routable, mode, context);
     const originalOrder = routable.map((_, idx) => idx);
     const totals = routeTotals(originalOrder, matrix.distancesKm, matrix.durationsMin);
     return {
@@ -50,13 +51,14 @@ export async function optimizeDayActivities(activities, options = {}) {
       optimizedDurationMin: totals.durationMin,
       timeSavedMin: 0,
       method: matrix.method,
+      verificationStatus: matrix.verificationStatus,
       isApproximate: matrix.isApproximate,
       disclaimer:
         "At least 3 geocoded stops are required to reorder a route. Distances are calculated via heuristic routing.",
     };
   }
 
-  const matrix = await fetchDistanceDurationMatrix(routable, mode);
+  const matrix = await fetchDistanceDurationMatrix(routable, mode, context);
   const n = routable.length;
   const originalOrder = Array.from({ length: n }, (_, i) => i);
   const originalTotals = routeTotals(originalOrder, matrix.distancesKm, matrix.durationsMin);
@@ -189,6 +191,7 @@ export async function optimizeDayActivities(activities, options = {}) {
     optimizedDurationMin: optimizedTotals.durationMin,
     timeSavedMin,
     method: matrix.method,
+    verificationStatus: matrix.verificationStatus,
     isApproximate: matrix.isApproximate,
     disclaimer: matrix.isApproximate
       ? "Heuristic Nearest-Neighbor + 2-opt optimization using approximate Haversine road estimates (OpenRouteService key not configured)."

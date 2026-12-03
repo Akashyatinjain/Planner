@@ -1,3 +1,4 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/authorization";
@@ -10,6 +11,7 @@ const patchUserSchema = z.object({
 
 export async function PATCH(request, { params }) {
   try {
+    verifyOriginCsrf(request);
     const admin = await requireAdmin();
     const { userId } = await params;
     const body = await readJson(request);

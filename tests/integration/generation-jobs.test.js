@@ -2,9 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const { mockJobRepo } = vi.hoisted(() => ({
   mockJobRepo: {
-    findByIdempotencyKey: vi.fn(),
-    findInFlightForTrip: vi.fn(),
-    createJob: vi.fn(),
+    reserveJob: vi.fn(),
     attachBullJobId: vi.fn(),
     updateStage: vi.fn(),
     findById: vi.fn(),
@@ -25,6 +23,7 @@ vi.mock("@/server/planner/orchestrator", () => ({
 
 import { enqueueItineraryGeneration } from "@/server/jobs/generation.queue";
 import { itineraryService } from "@/server/services/itinerary.service";
+import { ConflictError } from "@/lib/errors";
 
 describe("Integration: Generation Job Queue Lifecycle", () => {
   beforeEach(() => {
@@ -33,8 +32,7 @@ describe("Integration: Generation Job Queue Lifecycle", () => {
   });
 
   it("prevents duplicate concurrent jobs for the same trip with 409 Conflict", async () => {
-    mockJobRepo.findByIdempotencyKey.mockResolvedValue(null);
-    mockJobRepo.findInFlightForTrip.mockResolvedValue({ id: "job-active", status: "FETCHING_DATA" });
+    mockJobRepo.reserveJob.mockRejectedValueOnce(new ConflictError("An itinerary generation job is already running."));
 
     await expect(
       enqueueItineraryGeneration({ tripId: "t1", userId: "u1" })
@@ -42,9 +40,10 @@ describe("Integration: Generation Job Queue Lifecycle", () => {
   });
 
   it("enqueues generation job idempotently and allows cancelling in-flight job", async () => {
-    mockJobRepo.findByIdempotencyKey.mockResolvedValue(null);
-    mockJobRepo.findInFlightForTrip.mockResolvedValue(null);
-    mockJobRepo.createJob.mockResolvedValue({ id: "job-new", tripId: "t1", status: "QUEUED" });
+    mockJobRepo.reserveJob.mockResolvedValue({
+      job: { id: "job-new", tripId: "t1", status: "QUEUED" },
+      deduplicated: false,
+    });
 
     const res = await enqueueItineraryGeneration({ tripId: "t1", userId: "u1" });
     expect(res.job.id).toBe("job-new");

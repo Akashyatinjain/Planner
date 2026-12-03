@@ -1,27 +1,22 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { apiRequest } from "@/lib/api-client";
-import {
-  BaseRealtime,
-  FetchRequest,
-  RealtimePresence,
-  WebSocketTransport,
-} from "ably/modular";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * Subscribe to private trip real-time updates & member presence via Ably.
  * Gracefully degrades to idle when ABLY_API_KEY is not configured.
  */
-export function useTripRealtime(tripId, currentUser, onEvent) {
+export function useTripRealtime(tripId, currentUser, onEvent, enabled) {
+  const handler = useRef(onEvent);
+  useEffect(() => { handler.current = onEvent; }, [onEvent]);
+  const { id: userId, name, image } = currentUser || {};
   const [onlineMembers, setOnlineMembers] = useState([]);
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
     setConnected(false);
     setOnlineMembers([]);
-    if (!tripId || !currentUser?.id) return;
-    const controller = new AbortController();
+    if (!enabled || !tripId || !userId) return;
     let client = null;
     let channel = null;
     let active = true;
@@ -35,12 +30,12 @@ export function useTripRealtime(tripId, currentUser, onEvent) {
     async function init() {
       try {
         const authUrl = `/api/ably/auth?tripId=${encodeURIComponent(tripId)}`;
-        await apiRequest(authUrl, { signal: controller.signal });
+        const { BaseRealtime, FetchRequest, RealtimePresence, WebSocketTransport } = await import("ably/modular");
         if (!active) return;
 
         client = new BaseRealtime({
           authUrl,
-          clientId: currentUser.id,
+          clientId: userId,
           plugins: {
             WebSocketTransport,
             FetchRequest,
@@ -58,8 +53,8 @@ export function useTripRealtime(tripId, currentUser, onEvent) {
         channel = client.channels.get(`trip:${tripId}`);
 
         await channel.presence.enter({
-          name: currentUser.name || "Collaborator",
-          image: currentUser.image || null,
+          name: name || "Collaborator",
+          image: image || null,
         });
 
         const refreshPresence = async () => {
@@ -83,9 +78,7 @@ export function useTripRealtime(tripId, currentUser, onEvent) {
         refreshPresence();
 
         await channel.subscribe((msg) => {
-          if (active && msg.data?.actorId !== currentUser.id && onEvent) {
-            onEvent(msg.name, msg.data);
-          }
+          if (active && msg.data?.actorId !== userId) handler.current?.(msg.name, msg.data);
         });
       } catch {
         clearPresence();
@@ -97,7 +90,6 @@ export function useTripRealtime(tripId, currentUser, onEvent) {
 
     return () => {
       active = false;
-      controller.abort();
       try {
         if (channel) channel.presence.leave().catch(() => {});
         if (client) client.close();
@@ -105,8 +97,7 @@ export function useTripRealtime(tripId, currentUser, onEvent) {
         // Ignore cleanup errors
       }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tripId, currentUser?.id]);
+  }, [enabled, tripId, userId, name, image]);
 
   return { onlineMembers, connected };
 }

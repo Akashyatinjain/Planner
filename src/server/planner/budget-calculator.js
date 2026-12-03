@@ -1,3 +1,4 @@
+import { MAX_ITINERARY_DAYS } from "@/lib/constants";
 import { majorToMinor } from "@/server/repositories/base";
 import { isActivityCostUnknown } from "@/lib/money";
 
@@ -72,7 +73,7 @@ export function calculateDeterministicTripBudget({
 
   // 1. Accommodation (shared rooms)
   let accommodationMinor = 0;
-  if (trip.includesAccommodation !== false && nights > 0) {
+  if (trip.includesAccommodation !== false && (recordedStays.length > 0 || nights > 0)) {
     const matchedStayTier = stays?.results?.find((s) => s.tier === style);
     const nightlyMinor =
       matchedStayTier?.estimatedNightlyRate > 0
@@ -146,8 +147,11 @@ export function calculateDeterministicTripBudget({
   const mealAllowance = dailyFoodMinor(trip);
   let unknownCostItems = 0;
   const daysByNumber = new Map(days.map((day, index) => [day.dayNumber ?? index + 1, day]));
-  const dailyCosts = Array.from({ length: daysCount }, (_, index) => {
-    const dayNumber = index + 1;
+  const dayNumbers = new Set([
+    ...Array.from({ length: Math.min(daysCount, MAX_ITINERARY_DAYS) }, (_, index) => index + 1),
+    ...[...daysByNumber.keys()].filter((dayNumber) => dayNumber > MAX_ITINERARY_DAYS && dayNumber <= daysCount),
+  ]);
+  const dailyCosts = [...dayNumbers].sort((a, b) => a - b).map((dayNumber) => {
     const day = daysByNumber.get(dayNumber);
     let scheduledFoodMinor = 0;
     let activitiesMinor = 0;
@@ -187,11 +191,12 @@ export function calculateDeterministicTripBudget({
       totalMinor: foodMinor + activitiesMinor + localMinor,
     };
   });
-  const foodMinor = dailyCosts.reduce((sum, day) => sum + day.foodMinor, 0);
+  const remainingDays = daysCount - dailyCosts.length;
+  const foodMinor = dailyCosts.reduce((sum, day) => sum + day.foodMinor, remainingDays * mealAllowance);
   const activitiesMinor = dailyCosts.reduce((sum, day) => sum + day.activitiesMinor, 0);
   localTransportMinor = Math.max(
     savedFareMinor("LOCAL") || 0,
-    dailyCosts.reduce((sum, day) => sum + day.localTransportMinor, 0)
+    dailyCosts.reduce((sum, day) => sum + day.localTransportMinor, remainingDays * dailyConnectorMinor)
   );
   const transportationMinor = outboundMinor + localTransportMinor + returnMinor;
 
@@ -250,7 +255,8 @@ export function calculateDeterministicTripBudget({
       baseCurrency: "INR",
       quoteCurrency: currency,
       rateToInr: FX_TO_INR[currency] || 1,
-      rateTimestamp: new Date().toISOString(),
+      source: "PLANNING_ESTIMATE",
+      rateTimestamp: null,
     },
     disclaimer:
       unknownCostItems > 0

@@ -16,7 +16,7 @@ export function verifyOriginCsrf(request) {
     throw new AuthorizationError("Cross-site state-changing requests are not permitted.");
   }
 
-  const originHeader = request.headers.get("origin");
+  const originHeader = request.headers.get("origin") ?? request.headers.get("referer");
   if (!originHeader) return;
 
   let originUrl;
@@ -27,18 +27,21 @@ export function verifyOriginCsrf(request) {
   }
 
   const env = getServerEnv();
-  const allowedHosts = new Set();
+  const requestUrl = new URL(request.url);
+  const allowedOrigins = new Set([requestUrl.origin, new URL(env.effectiveAppUrl).origin]);
 
-  const hostHeader = request.headers.get("host");
-  if (hostHeader) allowedHosts.add(hostHeader.toLowerCase());
-
-  try {
-    allowedHosts.add(new URL(env.effectiveAppUrl).host.toLowerCase());
-  } catch {
-    // Ignore malformed fallback
+  if (env.TRUST_PROXY || process.env.VERCEL === "1") {
+    const protocol = request.headers.get("x-forwarded-proto")?.trim();
+    const host = request.headers.get("host");
+    if ((protocol === "https" || protocol === "http") && host) {
+      const proxyOrigin = URL.canParse(protocol + "://" + host)
+        ? new URL(protocol + "://" + host).origin
+        : null;
+      if (proxyOrigin) allowedOrigins.add(proxyOrigin);
+    }
   }
 
-  if (!allowedHosts.has(originUrl.host.toLowerCase())) {
+  if (!allowedOrigins.has(originUrl.origin)) {
     throw new AuthorizationError("Cross-origin request rejected.");
   }
 }

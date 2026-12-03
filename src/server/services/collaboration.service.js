@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireTripAccess } from "@/lib/authorization";
-import { AuthorizationError, BadRequestError, NotFoundError } from "@/lib/errors";
+import { AuthorizationError, BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
 import { recordAuditLog, createNotification } from "@/lib/audit";
 import { publishTripEvent } from "@/lib/realtime";
 import { sendTripInvitationEmail } from "@/lib/email";
@@ -45,14 +45,17 @@ const packingUpdateSchema = z.object({
 
 export const collaborationService = {
   async listMembersAndInvites(tripId) {
-    const { trip } = await requireTripAccess(tripId, "VIEWER");
+    const { trip, role } = await requireTripAccess(tripId, "VIEWER");
     const [members, invitations] = await Promise.all([
       collaborationRepository.listMembers(tripId),
-      prisma.tripInvitation.findMany({
+      role === "OWNER" ? prisma.tripInvitation.findMany({
         where: { tripId },
         orderBy: { createdAt: "desc" },
-        include: { invitedBy: { select: { id: true, name: true, email: true } } },
-      }),
+        select: {
+          id: true, email: true, role: true, status: true, expiresAt: true, createdAt: true,
+          invitedBy: { select: { id: true, name: true, email: true } },
+        },
+      }) : [],
     ]);
 
     return {
@@ -110,7 +113,8 @@ export const collaborationService = {
       details: { email: invitation.email, role: invitation.role },
     });
 
-    return { invitation, inviteUrl };
+    const { token, tokenHash: storedHash, ...publicInvitation } = invitation;
+    return { invitation: publicInvitation, inviteUrl };
   },
 
   async revokeInvitation(tripId, invitationId, userId) {
@@ -144,8 +148,8 @@ export const collaborationService = {
       throw new BadRequestError(`Invitation is already ${invite.status.toLowerCase()}.`);
     }
     if (invite.expiresAt < new Date()) {
-      await prisma.tripInvitation.update({
-        where: { id: invite.id },
+      await prisma.tripInvitation.updateMany({
+        where: { id: invite.id, status: "PENDING", expiresAt: { lte: new Date() } },
         data: { status: "EXPIRED" },
       });
       throw new BadRequestError("This invitation link has expired.");
@@ -155,32 +159,32 @@ export const collaborationService = {
       throw new AuthorizationError("This invitation was issued for a different email address.");
     }
 
-    if (action === "DECLINE") {
-      await prisma.tripInvitation.update({
-        where: { id: invite.id },
-        data: { status: "DECLINED" },
-      });
-      return { declined: true, tripId: invite.tripId };
+    if (invite.email && !user.emailVerified) {
+      throw new AuthorizationError("Verify your email address before responding to this invitation.");
     }
+    if (invite.trip.ownerId === user.id) throw new BadRequestError("You already own this trip.");
 
-    await prisma.$transaction(async (tx) => {
-      await tx.tripMember.upsert({
+    const membership = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.tripInvitation.updateMany({
+        where: { id: invite.id, status: "PENDING", expiresAt: { gt: new Date() } },
+        data: { status: action === "DECLINE" ? "DECLINED" : "ACCEPTED" },
+      });
+      if (!claimed.count) throw new ConflictError("This invitation is no longer pending.");
+      if (action === "DECLINE") return null;
+      return tx.tripMember.upsert({
         where: { tripId_userId: { tripId: invite.tripId, userId: user.id } },
-        update: { role: invite.role },
+        update: {},
         create: { tripId: invite.tripId, userId: user.id, role: invite.role },
       });
-      await tx.tripInvitation.update({
-        where: { id: invite.id },
-        data: { status: "ACCEPTED" },
-      });
     });
+    if (!membership) return { declined: true, tripId: invite.tripId };
 
     await createNotification({
       userId: invite.invitedById,
       tripId: invite.tripId,
       type: "INVITATION",
       title: "Invitation Accepted",
-      message: `${user.name || user.email} joined "${invite.trip.title}" as ${invite.role}.`,
+      message: `${user.name || user.email} joined "${invite.trip.title}" as ${membership.role}.`,
       actionUrl: `/trips/${invite.tripId}/collaborators`,
     });
 
@@ -190,10 +194,10 @@ export const collaborationService = {
       action: "INVITATION_ACCEPTED",
       entityType: "TripMember",
       entityId: user.id,
-      details: { role: invite.role },
+      details: { role: membership.role },
     });
 
-    return { accepted: true, tripId: invite.tripId, role: invite.role };
+    return { accepted: true, tripId: invite.tripId, role: membership.role };
   },
 
   async listComments(tripId) {

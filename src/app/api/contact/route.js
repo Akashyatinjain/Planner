@@ -1,3 +1,4 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import { z } from "zod";
 import { apiError, apiSuccess, handleApiError, readJson } from "@/lib/api-response";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
@@ -12,6 +13,7 @@ const contactSchema = z.object({
 
 export async function POST(request) {
   try {
+    verifyOriginCsrf(request);
     const ip = getClientIp(request);
     const rl = await checkRateLimit(`contact:${ip}`, 5, 300);
     if (!rl.allowed) {

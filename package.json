@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "postbuild": "node scripts/clean-standalone-env.mjs",
     "start": "next start",
     "worker": "node workers/itinerary.worker.js",
     "lint": "eslint .",

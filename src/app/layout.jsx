@@ -1,42 +1,10 @@
-import {
-  DM_Sans,
-  Cormorant_Garamond,
-  Yatra_One,
-  Noto_Sans_Devanagari,
-} from "next/font/google";
 import { Providers } from "@/components/providers";
+import { getAppOrigin } from "@/lib/app-url";
+import "@/styles/fonts.css";
 import "./globals.css";
 
-const dmSans = DM_Sans({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-sans",
-  display: "swap",
-});
-
-const cormorant = Cormorant_Garamond({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
-  variable: "--font-editorial",
-  display: "swap",
-});
-
-const yatraOne = Yatra_One({
-  subsets: ["devanagari", "latin"],
-  weight: ["400"],
-  variable: "--font-hindi",
-  display: "swap",
-});
-
-const notoDevanagari = Noto_Sans_Devanagari({
-  subsets: ["devanagari"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-hindi-sans",
-  display: "swap",
-});
-
 export const metadata = {
-  metadataBase: new URL("https://tripcraft-ai-dun.vercel.app"),
+  metadataBase: new URL(getAppOrigin()),
   applicationName: "TripCraft AI",
   title: {
     default: "TripCraft AI — सफ़र | India Heritage Travel Journal & Planner",
@@ -71,11 +39,7 @@ export const viewport = {
 
 export default function RootLayout({ children }) {
   return (
-    <html
-      lang="en"
-      suppressHydrationWarning
-      className={`${dmSans.variable} ${cormorant.variable} ${yatraOne.variable} ${notoDevanagari.variable}`}
-    >
+    <html lang="en" suppressHydrationWarning>
       <body className="min-h-screen bg-background bg-paper-grain font-sans text-foreground">
         <a
           href="#main-content"

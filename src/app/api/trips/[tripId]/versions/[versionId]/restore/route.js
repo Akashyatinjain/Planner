@@ -1,3 +1,4 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { requireTripAccess } from "@/lib/authorization";
@@ -6,8 +7,9 @@ import { mutateItinerary } from "@/lib/itinerary-helpers";
 import { recordAuditLog } from "@/lib/audit";
 import { publishTripEvent } from "@/lib/realtime";
 
-export async function POST(_request, { params }) {
+export async function POST(request, { params }) {
   try {
+    verifyOriginCsrf(request);
     const { tripId, versionId } = await params;
     const { user } = await requireTripAccess(tripId, "EDITOR");
 

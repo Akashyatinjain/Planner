@@ -9,6 +9,8 @@ import { assertSafeExternalUrl } from "@/server/security/url-validator";
 import { verifyOriginCsrf } from "@/server/security/csrf";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { updateProfileSchema } from "@/schemas/user.schema";
+import { authConfig } from "@/lib/auth.config";
+import { calendarDateSchema } from "@/schemas/trip.schema";
 
 describe("Phase 3 Security & Hardening", () => {
   beforeEach(() => {
@@ -65,6 +67,22 @@ describe("Phase 3 Security & Hardening", () => {
       },
     });
     expect(() => verifyOriginCsrf(crossSiteReq)).toThrow(/Cross-site/);
+  });
+
+  it("keeps auth claims bound to the original sign-in on a client session update", async () => {
+    const claims = { id: "u1", sessionVersion: 1, role: "USER", name: "Traveller" };
+    const result = await authConfig.callbacks.jwt({
+      token: { ...claims },
+      trigger: "update",
+      session: { sessionVersion: 2, role: "ADMIN", name: "Other" },
+    });
+    expect(result).toEqual(claims);
+  });
+
+  it("rejects impossible calendar dates and leaves unrelated profile fields out of a patch", () => {
+    expect(calendarDateSchema.safeParse("2026-02-30").success).toBe(false);
+    expect(calendarDateSchema.parse("2026-12-01T00:00:00Z")).toBe("2026-12-01");
+    expect(updateProfileSchema.parse({ name: "Traveller" })).toEqual({ name: "Traveller" });
   });
 
   it("enforces bounded rate limiting and rejects non-numeric defaultBudget safely", async () => {

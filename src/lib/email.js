@@ -2,7 +2,12 @@ import { Resend } from "resend";
 import { getAppOrigin } from "./app-url";
 import { withAuthCallback } from "./auth-callback";
 
-const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
+const emailApiKey = process.env.EMAIL_PROVIDER_API_KEY || process.env.RESEND_API_KEY;
+const resend = emailApiKey ? new Resend(emailApiKey) : null;
+
+export function isEmailConfigured() {
+  return Boolean(resend);
+}
 const FROM_EMAIL = process.env.EMAIL_FROM || "TripCraft AI <noreply@tripcraft.ai>";
 
 function escapeHtml(str) {

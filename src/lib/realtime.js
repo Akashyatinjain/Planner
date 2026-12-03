@@ -15,9 +15,10 @@ export function getAblyRestClient() {
  * Silently no-ops when ABLY_API_KEY is not configured.
  */
 export async function publishTripEvent(tripId, eventName, payload = {}) {
-  const client = getAblyRestClient();
-  if (!client || !tripId) return false;
+  if (!tripId) return false;
   try {
+    const client = getAblyRestClient();
+    if (!client) return false;
     const channel = client.channels.get(`trip:${tripId}`);
     await channel.publish(eventName, {
       ...payload,

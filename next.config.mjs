@@ -76,8 +76,8 @@ const nextConfig = {
       "form-action 'self'",
       "frame-ancestors 'none'",
       `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://maps.googleapis.com`,
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' data: https://fonts.gstatic.com",
+      "style-src 'self' 'unsafe-inline'",
+      "font-src 'self' data:",
       "img-src 'self' data: blob: https://images.unsplash.com https://res.cloudinary.com https://lh3.googleusercontent.com https://thumb.wikimedia.org https://upload.wikimedia.org https://demotiles.maplibre.org https://*.tile.openstreetmap.org https://maps.geoapify.com https://maps.googleapis.com https://maps.gstatic.com https://tiles.openfreemap.org",
       "connect-src 'self' https://demotiles.maplibre.org https://tiles.openfreemap.org https://*.ably.io wss://*.ably.io https://api.geoapify.com https://api.openrouteservice.org https://api.openweathermap.org https://maps.googleapis.com https://*.sentry.io",
       "manifest-src 'self'",
@@ -108,6 +108,14 @@ const nextConfig = {
             : []),
         ],
       },
+      ...["/share/:token", "/trips/invite/:token"].map((source) => ({
+        source,
+        headers: [
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+          { key: "Cache-Control", value: "private, no-store" },
+        ],
+      })),
       {
         source: "/sw.js",
         headers: [

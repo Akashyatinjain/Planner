@@ -4,6 +4,8 @@ import { requireTripAccess } from "@/lib/authorization";
 import { verifyOriginCsrf } from "@/server/security/csrf";
 import { optionalSafeExternalUrlSchema } from "@/server/security/url-validator";
 import { majorToMinor, normalizeBigInt } from "@/server/repositories/base";
+import { mutateItinerary } from "@/lib/itinerary-helpers";
+import { calendarDateSchema, MAX_BUDGET_MAJOR } from "@/schemas/trip.schema";
 import { NotFoundError } from "@/lib/errors";
 import { recordAuditLog } from "@/lib/audit";
 import { apiV1Success, handleV1ApiError, readV1Json, resolveRequestId } from "@/lib/response";
@@ -13,20 +15,23 @@ const stayCreateSchema = z.object({
   address: z.string().trim().max(250).nullable().optional(),
   latitude: z.number().min(-90).max(90).nullable().optional(),
   longitude: z.number().min(-180).max(180).nullable().optional(),
-  checkInDate: z.string().refine((v) => Number.isFinite(Date.parse(v)), "Valid check-in date required"),
-  checkOutDate: z.string().refine((v) => Number.isFinite(Date.parse(v)), "Valid check-out date required"),
+  checkInDate: calendarDateSchema,
+  checkOutDate: calendarDateSchema,
   roomsRequired: z.coerce.number().int().min(1).max(20).optional().default(1),
-  nightlyRate: z.coerce.number().nonnegative().default(0),
+  nightlyRate: z.coerce.number().finite().nonnegative().max(MAX_BUDGET_MAJOR).default(0),
   roomType: z.string().max(80).nullable().optional(),
   bookingUrl: optionalSafeExternalUrlSchema,
   isConfirmed: z.boolean().optional().default(false),
   notes: z.string().max(1000).nullable().optional(),
+}).refine(({ checkInDate, checkOutDate }) => checkOutDate > checkInDate, {
+  message: "Check-out must be after check-in.",
+  path: ["checkOutDate"],
 });
 
 const stayPatchSchema = z.object({
   id: z.string().min(1),
   isConfirmed: z.boolean().optional(),
-  nightlyRate: z.coerce.number().nonnegative().optional(),
+  nightlyRate: z.coerce.number().finite().nonnegative().max(MAX_BUDGET_MAJOR).optional(),
   roomsRequired: z.coerce.number().int().min(1).max(20).optional(),
   notes: z.string().max(1000).nullable().optional(),
 });
@@ -67,11 +72,11 @@ export async function POST(request, { params }) {
 
     const checkIn = new Date(input.checkInDate);
     const checkOut = new Date(input.checkOutDate);
-    const nights = Math.max(1, Math.round((checkOut.getTime() - checkIn.getTime()) / 86_400_000));
+    const nights = (checkOut.getTime() - checkIn.getTime()) / 86_400_000;
     const nightlyRateMinor = majorToMinor(input.nightlyRate);
-    const totalCostMinor = nightlyRateMinor * nights * input.roomsRequired;
+    const totalCostMinor = BigInt(nightlyRateMinor) * BigInt(nights) * BigInt(input.roomsRequired);
 
-    const stay = await prisma.accommodation.create({
+    const stay = await mutateItinerary(tripId, (tx) => tx.accommodation.create({
       data: {
         tripId,
         name: input.name,
@@ -83,15 +88,16 @@ export async function POST(request, { params }) {
         nights,
         roomsRequired: input.roomsRequired,
         nightlyRateMinor: BigInt(nightlyRateMinor),
-        totalCostMinor: BigInt(totalCostMinor),
+        totalCostMinor,
         currency: trip.currency,
         roomType: input.roomType || trip.travelStyle,
         bookingUrl: input.bookingUrl || null,
-        verificationStatus: input.isConfirmed ? "VERIFIED" : "ESTIMATED",
+        sourceProvider: "MANUAL",
+        verificationStatus: "ESTIMATED",
         isConfirmed: input.isConfirmed,
         notes: input.notes || null,
       },
-    });
+    }));
 
     await recordAuditLog({
       tripId,
@@ -117,30 +123,24 @@ export async function PATCH(request, { params }) {
     const body = await readV1Json(request);
     const input = stayPatchSchema.parse(body);
 
-    const existing = await prisma.accommodation.findFirst({ where: { id: input.id, tripId } });
-    if (!existing) throw new NotFoundError("Stay record not found.");
+    const stay = await mutateItinerary(tripId, async (tx) => {
+      const existing = await tx.accommodation.findFirst({ where: { id: input.id, tripId } });
+      if (!existing) throw new NotFoundError("Stay record not found.");
 
-    const roomsRequired = input.roomsRequired ?? existing.roomsRequired;
-    const nightlyRateMinor =
-      input.nightlyRate !== undefined
-        ? majorToMinor(input.nightlyRate)
-        : normalizeBigInt(existing.nightlyRateMinor);
-    const totalCostMinor = nightlyRateMinor * existing.nights * roomsRequired;
-
-    const stay = await prisma.accommodation.update({
-      where: { id: existing.id },
-      data: {
-        roomsRequired,
-        nightlyRateMinor: BigInt(nightlyRateMinor),
-        totalCostMinor: BigInt(totalCostMinor),
-        ...(input.isConfirmed !== undefined
-          ? {
-              isConfirmed: input.isConfirmed,
-              verificationStatus: input.isConfirmed ? "VERIFIED" : "ESTIMATED",
-            }
-          : {}),
-        ...(input.notes !== undefined ? { notes: input.notes } : {}),
-      },
+      const roomsRequired = input.roomsRequired ?? existing.roomsRequired;
+      const nightlyRateMinor = input.nightlyRate === undefined
+        ? existing.nightlyRateMinor
+        : BigInt(majorToMinor(input.nightlyRate));
+      return tx.accommodation.update({
+        where: { id: existing.id, tripId },
+        data: {
+          roomsRequired,
+          nightlyRateMinor,
+          totalCostMinor: nightlyRateMinor * BigInt(existing.nights) * BigInt(roomsRequired),
+          isConfirmed: input.isConfirmed,
+          notes: input.notes,
+        },
+      });
     });
 
     return apiV1Success({ stay: serializeStay(stay) }, { requestId });
@@ -158,7 +158,10 @@ export async function DELETE(request, { params }) {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");
     if (!id) throw new NotFoundError("Stay id required.");
-    await prisma.accommodation.deleteMany({ where: { id, tripId } });
+    await mutateItinerary(tripId, async (tx) => {
+      const { count } = await tx.accommodation.deleteMany({ where: { id, tripId } });
+      if (!count) throw new NotFoundError("Stay record not found.");
+    });
     return apiV1Success({ deleted: true }, { requestId });
   } catch (error) {
     return handleV1ApiError(error, { requestId, route: "DELETE /api/v1/trips/[tripId]/stays" });

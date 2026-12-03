@@ -52,23 +52,13 @@ export const authConfig = {
 
       return true;
     },
-    async jwt({ token, user, trigger, session }) {
+    async jwt({ token, user }) {
       if (user) {
         token.id = user.id;
         token.role = user.role || "USER";
         token.preferredCurrency = user.preferredCurrency || "INR";
         token.sessionVersion = user.sessionVersion ?? 1;
         token.image = user.image || token.picture || null;
-      }
-      if (trigger === "update" && session) {
-        if (session.name !== undefined) token.name = session.name;
-        if (session.image !== undefined) token.image = session.image;
-        if (session.preferredCurrency !== undefined) {
-          token.preferredCurrency = session.preferredCurrency;
-        }
-        if (session.sessionVersion !== undefined) {
-          token.sessionVersion = session.sessionVersion;
-        }
       }
       return token;
     },

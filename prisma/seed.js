@@ -1,5 +1,6 @@
 const { PrismaClient } = require("@prisma/client");
 const bcrypt = require("bcryptjs");
+const { demoPasswordFor } = require("../src/lib/demo-accounts.cjs");
 
 const prisma = new PrismaClient();
 
@@ -500,8 +501,36 @@ const DESTINATIONS = [
 async function main() {
   console.log("Seeding TripCraft AI database...");
 
-  const adminPasswordHash = await bcrypt.hash("Admin@12345!", 12);
-  const demoPasswordHash = await bcrypt.hash("Traveler@123!", 12);
+  const { INDIAN_DESTINATIONS_100, INDIAN_DESTINATION_SLUGS } = await import("./data/indian-destinations.js");
+
+  const legacyDestinations = DESTINATIONS
+    .filter((d) => !INDIAN_DESTINATION_SLUGS.has(d.slug))
+    .map((d) => ({
+      ...d,
+      catalogTier: d.isIndian ? "LEGACY" : "GLOBAL",
+    }));
+
+  const allSeedDestinations = [...legacyDestinations, ...INDIAN_DESTINATIONS_100];
+  const seededDestinations = [];
+  for (const dest of allSeedDestinations) {
+    const saved = await prisma.destination.upsert({
+      where: { slug: dest.slug },
+      update: dest,
+      create: dest,
+    });
+    seededDestinations.push(saved);
+  }
+
+  const databaseUrl = process.env.DATABASE_URL;
+  const localDatabase = databaseUrl &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(new URL(databaseUrl).hostname);
+  if (process.env.NODE_ENV === "production" || !localDatabase) {
+    console.log("Seeded " + seededDestinations.length + " destinations.");
+    return;
+  }
+
+  const adminPasswordHash = await bcrypt.hash(demoPasswordFor("admin@tripcraft.ai"), 12);
+  const demoPasswordHash = await bcrypt.hash(demoPasswordFor("alex@tripcraft.ai"), 12);
 
   const admin = await prisma.user.upsert({
     where: { email: "admin@tripcraft.ai" },
@@ -536,26 +565,6 @@ async function main() {
       accommodationPrefs: ["STANDARD_HOTEL", "HOMESTAY"],
     },
   });
-
-  const { INDIAN_DESTINATIONS_100, INDIAN_DESTINATION_SLUGS } = await import("./data/indian-destinations.js");
-
-  const legacyDestinations = DESTINATIONS
-    .filter((d) => !INDIAN_DESTINATION_SLUGS.has(d.slug))
-    .map((d) => ({
-      ...d,
-      catalogTier: d.isIndian ? "LEGACY" : "GLOBAL",
-    }));
-
-  const allSeedDestinations = [...legacyDestinations, ...INDIAN_DESTINATIONS_100];
-  const seededDestinations = [];
-  for (const dest of allSeedDestinations) {
-    const saved = await prisma.destination.upsert({
-      where: { slug: dest.slug },
-      update: dest,
-      create: dest,
-    });
-    seededDestinations.push(saved);
-  }
 
   // Seed initial wishlist items for demo user from the verified India-100 catalog
   const indianWishlistDefaults = seededDestinations.filter((d) => d.catalogTier === "INDIA_100").slice(0, 3);

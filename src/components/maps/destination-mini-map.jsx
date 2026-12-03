@@ -8,7 +8,8 @@ export function DestinationMiniMap({ latitude, longitude, name }) {
   const containerRef = useRef(null);
 
   useEffect(() => {
-    if (!containerRef.current || latitude === undefined || longitude === undefined) return;
+    if (!containerRef.current || !Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+        Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return;
 
     configureMapLibreWorker();
     const map = new MapLibreMap({
@@ -21,9 +22,11 @@ export function DestinationMiniMap({ latitude, longitude, name }) {
 
     map.addControl(new NavigationControl({ showCompass: false }), "top-right");
 
+    const label = document.createElement("strong");
+    label.textContent = name;
     new Marker({ color: "#047857" })
       .setLngLat([longitude, latitude])
-      .setPopup(new Popup({ offset: 20 }).setHTML(`<strong>${name}</strong>`))
+      .setPopup(new Popup({ offset: 20 }).setDOMContent(label))
       .addTo(map);
 
     return () => {

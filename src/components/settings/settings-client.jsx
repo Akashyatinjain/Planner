@@ -25,7 +25,7 @@ import {
 } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
-export function SettingsClient({ initialUser }) {
+export function SettingsClient({ initialUser, hasPassword }) {
   const { update } = useSession();
   const [preferredCurrency, setPreferredCurrency] = useState(initialUser.preferredCurrency || "INR");
   const [preferredLanguage, setPreferredLanguage] = useState(initialUser.preferredLanguage || "en");
@@ -58,6 +58,7 @@ export function SettingsClient({ initialUser }) {
 
   // Delete confirmation
   const [deleteConfirm, setDeleteConfirm] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
   const [deleting, setDeleting] = useState(false);
 
   function toggleArrayItem(setter, value) {
@@ -103,22 +104,34 @@ export function SettingsClient({ initialUser }) {
       if (!result) return;
       setCurrentPassword("");
       setNewPassword("");
-      toast.success("Password changed successfully.");
+      toast.success("Password updated. Sign in with your new password.");
+      try {
+        await signOut({ redirectTo: "/login" });
+      } catch {
+        window.location.assign("/login");
+      }
     } finally {
       setSavingPassword(false);
     }
   }
 
   async function handleDeleteAccount() {
-    if (deleteConfirm !== "DELETE") {
-      toast.error('Type "DELETE" to confirm account removal.');
+    if (deleteConfirm.trim().toLowerCase() !== initialUser.email.toLowerCase()) {
+      toast.error("Enter the email address for this account.");
+      return;
+    }
+    if (hasPassword && !deletePassword) {
+      toast.error("Enter your current password to delete your account.");
       return;
     }
     setDeleting(true);
     try {
       const result = await apiAction("/api/user/profile", {
         method: "DELETE",
-        body: JSON.stringify({ confirmation: "DELETE" }),
+        body: JSON.stringify({
+          confirmEmail: deleteConfirm.trim(),
+          currentPassword: hasPassword ? deletePassword : undefined,
+        }),
       });
       if (!result) return;
       toast.success("Your account has been deleted.");
@@ -371,16 +384,29 @@ export function SettingsClient({ initialUser }) {
           <CardHeader>
             <CardTitle className="text-destructive">Danger Zone</CardTitle>
             <CardDescription>
-              Permanently delete your account and all trips you own. Type{" "}
-              <strong>DELETE</strong> to confirm.
+              Delete your account and remove your profile information. Trips you created remain in the app.
+              Enter your account email to confirm.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-2 sm:flex-row">
             <Input
               value={deleteConfirm}
               onChange={(e) => setDeleteConfirm(e.target.value)}
-              placeholder='Type "DELETE"'
+              type="email"
+              aria-label="Confirm account email"
+              autoComplete="email"
+              placeholder="Enter your account email"
             />
+            {hasPassword && (
+              <Input
+                type="password"
+                aria-label="Current password for account deletion"
+                autoComplete="current-password"
+                value={deletePassword}
+                onChange={(e) => setDeletePassword(e.target.value)}
+                placeholder="Current password"
+              />
+            )}
             <Button
               type="button"
               variant="destructive"

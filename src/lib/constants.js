@@ -1,5 +1,6 @@
 export const APP_NAME = "TripCraft AI";
 export const APP_TAGLINE = "Dream. Plan. Explore.";
+export const MAX_ITINERARY_DAYS = 60;
 
 export const CURRENCIES = [
   { code: "INR", symbol: "₹", name: "Indian Rupee" },

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { PlusCircle } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth";
-import { prisma } from "@/lib/db";
+import { tripService } from "@/server/services/trip.service";
 import { Button } from "@/components/ui/button";
 import { TripsBrowser } from "@/components/trips/trips-browser";
 
@@ -17,29 +17,8 @@ export default async function TripsPage({ searchParams }) {
   if (!user) redirect("/login");
   const sp = await searchParams;
 
-  const trips = await prisma.trip.findMany({
-    where: {
-      OR: [{ ownerId: user.id }, { members: { some: { userId: user.id } } }],
-    },
-    orderBy: { startDate: "asc" },
-    include: {
-      members: {
-        include: {
-          user: { select: { id: true, name: true, image: true } },
-        },
-      },
-      expenses: {
-        select: { convertedAmount: true },
-      },
-    },
-  });
-
-  const normalized = trips.map((t) => ({
-    ...t,
-    totalBudget: Number(t.totalBudget),
-    estimatedTotalCost: Number(t.estimatedTotalCost),
-    actualSpent: t.expenses.reduce((acc, e) => acc + Number(e.convertedAmount), 0),
-  }));
+  const initialSearch = typeof sp?.q === "string" ? sp.q.trim().slice(0, 100) : "";
+  const initial = await tripService.listTrips(user.id, { q: initialSearch });
 
   return (
     <div className="space-y-6">
@@ -59,9 +38,9 @@ export default async function TripsPage({ searchParams }) {
       </div>
 
       <TripsBrowser
-        initialTrips={normalized}
+        initial={initial}
         currentUserId={user.id}
-        initialSearch={sp?.q || ""}
+        initialSearch={initialSearch}
       />
     </div>
   );

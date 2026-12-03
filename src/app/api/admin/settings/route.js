@@ -1,3 +1,4 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/authorization";
@@ -21,6 +22,7 @@ export async function GET() {
 
 export async function PUT(request) {
   try {
+    verifyOriginCsrf(request);
     await requireAdmin();
     const body = await readJson(request);
     const { settings } = settingSchema.parse(body);

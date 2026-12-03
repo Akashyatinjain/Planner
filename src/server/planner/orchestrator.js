@@ -1,11 +1,12 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
+import { MAX_ITINERARY_DAYS } from "@/lib/constants";
+import { BadRequestError, ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { recordAuditLog } from "@/lib/audit";
 import { publishTripEvent } from "@/lib/realtime";
 import { roundMoney, sumMoney } from "@/lib/money";
 import { resolveTimeSlot } from "@/lib/ai/schemas";
-import { jobRepository } from "@/server/repositories/job.repository";
+import { jobRepository, TERMINAL_JOB_STATUSES } from "@/server/repositories/job.repository";
 import { itineraryRepository } from "@/server/repositories/itinerary.repository";
 import { majorToMinor } from "@/server/repositories/base";
 import { verifyAndFetchTravelData } from "./place-verifier";
@@ -22,6 +23,12 @@ async function checkCancelled(jobId) {
   return jobRepository.isCancelled(jobId);
 }
 
+async function advanceStage(jobId, stage, extra) {
+  if (!jobId) return true;
+  const current = await jobRepository.updateStage(jobId, stage, extra);
+  return current?.status === stage;
+}
+
 /**
  * Execute the full 9-Phase Hybrid Planning Pipeline for a trip (or a single target day).
  * Handles destination verification, place verification, spatial clustering, route matrix
@@ -34,6 +41,7 @@ export async function runItineraryGeneration({
   jobId = null,
   targetDayNumber = null,
   proposalId = null,
+  attempt = 1,
 }) {
   const startedAt = Date.now();
   const trip = await prisma.trip.findUnique({
@@ -52,18 +60,21 @@ export async function runItineraryGeneration({
   if (!trip) {
     throw new NotFoundError("Trip not found.");
   }
+  if (trip.durationDays > MAX_ITINERARY_DAYS) {
+    throw new BadRequestError(`The planner supports up to ${MAX_ITINERARY_DAYS} days. Shorten the trip dates before generating.`);
+  }
   if (targetDayNumber !== null &&
     (!Number.isInteger(targetDayNumber) || targetDayNumber < 1 || targetDayNumber > trip.durationDays)) {
     throw new BadRequestError("Choose a day within the trip dates.");
   }
 
   // Stage 1: FETCHING_DATA
-  if (jobId) await jobRepository.updateStage(jobId, "FETCHING_DATA");
+  if (!(await advanceStage(jobId, "FETCHING_DATA", { attempts: attempt }))) return { cancelled: true };
   const fetched = await verifyAndFetchTravelData({ trip, userId });
   if (await checkCancelled(jobId)) return { cancelled: true };
 
   // Stage 2: VERIFYING_PLACES & Clustering (Phases C & D)
-  if (jobId) await jobRepository.updateStage(jobId, "VERIFYING_PLACES");
+  if (!(await advanceStage(jobId, "VERIFYING_PLACES"))) return { cancelled: true };
   const enrichedTrip = {
     ...trip,
     destinationLat: fetched.destination.resolvedLat ?? trip.destinationLat,
@@ -99,7 +110,7 @@ export async function runItineraryGeneration({
   });
 
   // Stage 3: GENERATING (Phase H: Controlled AI Personalization referencing verified candidates)
-  if (jobId) await jobRepository.updateStage(jobId, "GENERATING");
+  if (!(await advanceStage(jobId, "GENERATING"))) return { cancelled: true };
   const aiPersonalization = await personalizeItineraryWithAi({
     trip: enrichedTrip,
     dayBuckets: clustered.buckets,
@@ -113,7 +124,7 @@ export async function runItineraryGeneration({
   );
 
   // Stage 4: OPTIMIZING_ROUTES & TIME SCHEDULING (Phases E & F)
-  if (jobId) await jobRepository.updateStage(jobId, "OPTIMIZING_ROUTES");
+  if (!(await advanceStage(jobId, "OPTIMIZING_ROUTES"))) return { cancelled: true };
   const existingDaysByNumber = new Map(trip.days.map((d) => [d.dayNumber, d]));
   const targetNumbers = targetDayNumber
     ? [targetDayNumber]
@@ -183,7 +194,7 @@ export async function runItineraryGeneration({
   if (await checkCancelled(jobId)) return { cancelled: true };
 
   // Stage 5: VALIDATING & REPAIR (Phases G & I)
-  if (jobId) await jobRepository.updateStage(jobId, "VALIDATING");
+  if (!(await advanceStage(jobId, "VALIDATING"))) return { cancelled: true };
   const solved = validateAndRepairItinerary({
     trip: enrichedTrip,
     days: builtDays,
@@ -192,6 +203,10 @@ export async function runItineraryGeneration({
     transport: fetched.transport,
     unchangedDays,
   });
+  if (solved.validation.violations.length > 0) {
+    throw new ValidationError(solved.validation.violations[0].message);
+  }
+
   for (const day of solved.days) {
     const route = await routes.get(day.dayNumber).summarizeTimeline(day.activities);
     day.segments = route.segments;
@@ -242,6 +257,14 @@ export async function runItineraryGeneration({
 
   const savedResult = await prisma.$transaction(
     async (tx) => {
+      if (jobId) {
+        const jobClaim = await tx.generationJob.updateMany({
+          where: { id: jobId, tripId, status: { notIn: TERMINAL_JOB_STATUSES } },
+          data: { currentStage: "SAVING", progressPct: 95 },
+        });
+        if (jobClaim.count === 0) return { cancelled: true };
+      }
+
       const claim = await tx.trip.updateMany({
         where: { id: tripId, version: trip.version },
         data: {
@@ -505,23 +528,30 @@ export async function runItineraryGeneration({
         },
       });
 
-      return { itineraryRecord, dayCount: dayRecords.length };
+      const metricsJson = {
+        durationMs: Date.now() - startedAt,
+        dayCount: dayRecords.length,
+        validPlaceRate: solved.validation.metrics.validPlaceRate,
+        hardViolations: solved.validation.metrics.hardViolationCount,
+        estimatedTotalMinor: solved.budgetSummary.estimatedTotalMinor,
+        aiUsed: aiPersonalization.ok,
+      };
+      if (jobId) {
+        await tx.generationJob.update({
+          where: { id: jobId },
+          data: {
+            status: "COMPLETED", currentStage: "COMPLETED", progressPct: 100,
+            completedAt: new Date(), metricsJson,
+          },
+        });
+      }
+      return { itineraryRecord, metricsJson };
     },
     { maxWait: 5000, timeout: 30000 }
   );
 
-  const metricsJson = {
-    durationMs: Date.now() - startedAt,
-    dayCount: savedResult.dayCount,
-    validPlaceRate: solved.validation.metrics.validPlaceRate,
-    hardViolations: solved.validation.metrics.hardViolationCount,
-    estimatedTotalMinor: solved.budgetSummary.estimatedTotalMinor,
-    aiUsed: aiPersonalization.ok,
-  };
-
-  if (jobId) {
-    await jobRepository.updateStage(jobId, "COMPLETED", { metricsJson });
-  }
+  if (savedResult.cancelled) return { cancelled: true };
+  const { metricsJson } = savedResult;
 
   await recordAuditLog({
     tripId,
@@ -532,10 +562,10 @@ export async function runItineraryGeneration({
     details: metricsJson,
   });
 
-  await publishTripEvent(tripId, "itinerary:updated", {
+  await publishTripEvent(tripId, "itinerary.updated", {
     jobId,
     targetDayNumber,
-    byUserId: userId,
+    actorId: userId,
   }).catch(() => {});
 
   return {

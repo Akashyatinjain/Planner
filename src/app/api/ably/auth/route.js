@@ -1,4 +1,4 @@
-import Ably from "ably";
+import { getAblyRestClient } from "@/lib/realtime";
 import { requireAuth } from "@/lib/authorization";
 import { prisma } from "@/lib/db";
 import { apiError, handleApiError } from "@/lib/api-response";
@@ -24,7 +24,7 @@ export async function GET(request) {
         },
         select: { id: true },
       });
-      if (!trip && user.role !== "ADMIN") {
+      if (!trip) {
         return apiError("Unauthorized for requested trip channel.", 403);
       }
       capability[`trip:${tripId}`] = ["subscribe", "presence"];
@@ -32,13 +32,13 @@ export async function GET(request) {
       capability[`user:${user.id}`] = ["subscribe"];
     }
 
-    const rest = new Ably.Rest(process.env.ABLY_API_KEY);
+    const rest = getAblyRestClient();
     const tokenRequest = await rest.auth.createTokenRequest({
       clientId: user.id,
       capability: JSON.stringify(capability),
     });
 
-    return NextResponse.json(tokenRequest);
+    return NextResponse.json(tokenRequest, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return handleApiError(error);
   }

@@ -1,5 +1,5 @@
 const STATIC_CACHE = "tripcraft-static-v1";
-const PUBLIC_PAGE_CACHE = "tripcraft-public-pages-v1";
+const PUBLIC_PAGE_CACHE = "tripcraft-public-pages-v2";
 
 const PRECACHE_ASSETS = [
   "/offline",
@@ -23,13 +23,14 @@ const PUBLIC_CACHEABLE_PREFIXES = [
 function isPublicCacheablePage(pathname) {
   if (pathname === "/") return true;
   return PUBLIC_CACHEABLE_PREFIXES.some(
-    (prefix) => prefix !== "/" && (pathname === prefix || pathname.startsWith(prefix))
+    (prefix) => prefix !== "/" && (prefix.endsWith("/") ? pathname.startsWith(prefix) : pathname === prefix)
   );
 }
 
 function isStaticAsset(pathname) {
   return (
     pathname.startsWith("/_next/static/") ||
+    pathname.startsWith("/fonts/") ||
     pathname.startsWith("/icons/") ||
     pathname.startsWith("/illustrations/") ||
     pathname.startsWith("/patterns/") ||
@@ -53,7 +54,8 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== STATIC_CACHE && key !== PUBLIC_PAGE_CACHE)
+            .filter((key) => /^tripcraft-(?:static|public-pages)-/.test(key) &&
+              key !== STATIC_CACHE && key !== PUBLIC_PAGE_CACHE)
             .map((oldKey) => caches.delete(oldKey))
         )
       )
@@ -85,7 +87,7 @@ self.addEventListener("fetch", (event) => {
         return fetch(request).then((response) => {
           if (response && response.ok) {
             const copy = response.clone();
-            caches.open(STATIC_CACHE).then((cache) => cache.put(request, copy));
+            event.waitUntil(caches.open(STATIC_CACHE).then((cache) => cache.put(request, copy)).catch(() => {}));
           }
           return response;
         });
@@ -96,13 +98,16 @@ self.addEventListener("fetch", (event) => {
 
   // Document navigation requests: network-first, caching only public discovery pages safely
   if (request.mode === "navigate") {
-    const cacheable = isPublicCacheablePage(url.pathname);
+    const cacheable = !url.search && isPublicCacheablePage(url.pathname);
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (cacheable && response && response.ok) {
+          const cacheControl = response.headers.get("Cache-Control") || "";
+          const explicitlyPublic = /(?:^|,)\s*(?:public|s-maxage=\d+)/i.test(cacheControl);
+          const privateResponse = /(?:^|,)\s*(?:private|no-cache|no-store)\b/i.test(cacheControl);
+          if (cacheable && response.ok && !response.redirected && explicitlyPublic && !privateResponse) {
             const copy = response.clone();
-            caches.open(PUBLIC_PAGE_CACHE).then((cache) => cache.put(request, copy));
+            event.waitUntil(caches.open(PUBLIC_PAGE_CACHE).then((cache) => cache.put(request, copy)).catch(() => {}));
           }
           return response;
         })

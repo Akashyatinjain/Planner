@@ -344,6 +344,7 @@ export function ItineraryWorkspace({
   accommodations = [],
   canEdit,
   currentUser,
+  realtimeEnabled,
 }) {
   const router = useRouter();
   const [days, setDays] = useState(initialDays);
@@ -386,7 +387,7 @@ export function ItineraryWorkspace({
       toast.info("A collaborator updated the itinerary — refreshing.");
       router.refresh();
     }
-  });
+  }, realtimeEnabled);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),

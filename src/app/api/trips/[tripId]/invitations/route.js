@@ -1,3 +1,4 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import crypto from "crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
@@ -34,6 +35,7 @@ export async function GET(_request, { params }) {
 
 export async function POST(request, { params }) {
   try {
+    verifyOriginCsrf(request);
     const { tripId } = await params;
     const { user, trip } = await requireTripAccess(tripId, "OWNER");
     const body = await readJson(request);
@@ -98,6 +100,7 @@ export async function POST(request, { params }) {
 
 export async function DELETE(request, { params }) {
   try {
+    verifyOriginCsrf(request);
     const { tripId } = await params;
     const { user } = await requireTripAccess(tripId, "OWNER");
     const { searchParams } = new URL(request.url);

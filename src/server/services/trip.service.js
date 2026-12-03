@@ -3,12 +3,13 @@ import { requireTripAccess } from "@/lib/authorization";
 import { BadRequestError } from "@/lib/errors";
 import { calculateDurationDays } from "@/lib/utils";
 import { geocodeLocation } from "@/lib/geoapify";
-import { mulMoney, roundMoney } from "@/lib/money";
+import { allocateWeightedMinor, mulMoney, roundMoney } from "@/lib/money";
 import { recordAuditLog } from "@/lib/audit";
-import { cacheGet, cacheSet } from "@/lib/redis";
+import { hashToken } from "@/server/security/tokens";
 import { mapTripSummaryDto, tripRepository } from "@/server/repositories/trip.repository";
 import { majorToMinor, normalizeBigInt, normalizeDecimal } from "@/server/repositories/base";
 import {
+  MAX_BUDGET_MAJOR,
   tripCreateSchema,
   tripListQuerySchema,
   tripStatusSchema,
@@ -37,48 +38,16 @@ function inferTimezone(country) {
 }
 
 function computeAllocatedCategories(groupBudget, allocationPrefs) {
-  const weights = allocationPrefs || {
-    accommodationPct: 35,
-    foodPct: 20,
-    transportPct: 20,
-    activitiesPct: 15,
-    shoppingPct: 5,
-    emergencyPct: 5,
-  };
-  const totalWeight =
-    (weights.accommodationPct || 0) +
-      (weights.foodPct || 0) +
-      (weights.transportPct || 0) +
-      (weights.activitiesPct || 0) +
-      (weights.shoppingPct || 0) +
-      (weights.emergencyPct || 0) || 100;
-
-  return [
-    {
-      category: "ACCOMMODATION",
-      allocatedAmount: roundMoney((groupBudget * (weights.accommodationPct || 0)) / totalWeight),
-    },
-    {
-      category: "FOOD",
-      allocatedAmount: roundMoney((groupBudget * (weights.foodPct || 0)) / totalWeight),
-    },
-    {
-      category: "TRANSPORTATION",
-      allocatedAmount: roundMoney((groupBudget * (weights.transportPct || 0)) / totalWeight),
-    },
-    {
-      category: "ACTIVITIES",
-      allocatedAmount: roundMoney((groupBudget * (weights.activitiesPct || 0)) / totalWeight),
-    },
-    {
-      category: "SHOPPING",
-      allocatedAmount: roundMoney((groupBudget * (weights.shoppingPct || 0)) / totalWeight),
-    },
-    {
-      category: "EMERGENCY_FUND",
-      allocatedAmount: roundMoney((groupBudget * (weights.emergencyPct || 0)) / totalWeight),
-    },
+  const categories = [
+    { category: "ACCOMMODATION", weight: allocationPrefs?.accommodationPct ?? 35 },
+    { category: "FOOD", weight: allocationPrefs?.foodPct ?? 20 },
+    { category: "TRANSPORTATION", weight: allocationPrefs?.transportPct ?? 20 },
+    { category: "ACTIVITIES", weight: allocationPrefs?.activitiesPct ?? 15 },
+    { category: "SHOPPING", weight: allocationPrefs?.shoppingPct ?? 5 },
+    { category: "EMERGENCY_FUND", weight: allocationPrefs?.emergencyPct ?? 5 },
   ];
+  const amounts = allocateWeightedMinor(majorToMinor(groupBudget), categories.map(({ weight }) => weight));
+  return categories.map(({ category }, index) => ({ category, allocatedAmount: amounts[index] / 100 }));
 }
 
 export const tripService = {
@@ -88,7 +57,7 @@ export const tripService = {
       query.status && query.status !== "ALL" ? tripStatusSchema.parse(query.status) : "ALL";
 
     const sortMap = {
-      budget: "createdAt",
+      budget: "totalBudget",
       updated: "updatedAt",
       created: "createdAt",
       startDate: "startDate",
@@ -125,12 +94,11 @@ export const tripService = {
   },
 
   async createTrip(userId, rawInput, { idempotencyKey = null } = {}) {
-    if (idempotencyKey) {
-      const cachedTripId = await cacheGet(`idem:trip:create:${userId}:${idempotencyKey}`);
-      if (cachedTripId) {
-        const existing = await this.getTrip(cachedTripId, userId);
-        return existing.trip;
-      }
+    if (idempotencyKey?.length > 200) throw new BadRequestError("The idempotency key is too long.");
+    const creationKey = idempotencyKey ? hashToken(JSON.stringify([userId, idempotencyKey])) : null;
+    if (creationKey) {
+      const existing = await tripRepository.findByCreationKey(userId, creationKey);
+      if (existing) return existing;
     }
 
     const data = tripCreateSchema.parse(rawInput);
@@ -167,6 +135,7 @@ export const tripService = {
     const groupBudget = data.isPerPersonBudget
       ? roundMoney(mulMoney(data.totalBudget, totalTravellers))
       : roundMoney(data.totalBudget);
+    if (groupBudget > MAX_BUDGET_MAJOR) throw new BadRequestError("Group budget is outside the supported range.");
 
     const searchToken = data.destinationCity || data.destinationName.split(",")[0];
     const matchedDest = await prisma.destination.findFirst({
@@ -183,13 +152,6 @@ export const tripService = {
       data.title ||
       `${data.destinationCity || data.destinationName.split(",")[0]} ${durationDays}-Day Escape`;
     const timezone = data.timezone || inferTimezone(destCountry);
-
-    const instructionsCombined = [
-      data.additionalInstructions || "",
-      data.preferredEndTime ? `Preferred day end time: ${data.preferredEndTime}.` : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
 
     const destinations = [
       {
@@ -252,28 +214,22 @@ export const tripService = {
         placesToAvoid: data.placesToAvoid,
         maxDailyTravelMinutes: data.maxDailyTravelMinutes ?? null,
         preferredWakeTime: data.preferredWakeTime || null,
-        additionalInstructions: instructionsCombined || null,
+        preferredEndTime: data.preferredEndTime || null,
+        additionalInstructions: data.additionalInstructions || null,
         status: data.status,
         ownerId: userId,
+        creationKey,
         destinationId: matchedDest?.id || null,
       },
       destinations,
       budgetCategories: computeAllocatedCategories(groupBudget, data.allocationPrefs),
+      reservations: data.existingReservations,
+    }).catch(async (error) => {
+      if (!creationKey || error?.code !== "P2002") throw error;
+      const existing = await tripRepository.findByCreationKey(userId, creationKey);
+      if (!existing) throw error;
+      return existing;
     });
-
-    if (Array.isArray(data.existingReservations) && data.existingReservations.length > 0) {
-      await prisma.reservationReference.createMany({
-        data: data.existingReservations.map((r) => ({
-          tripId: trip.id,
-          entityType: r.entityType,
-          title: r.title,
-          provider: r.provider || null,
-          confirmationCode: r.confirmationCode || null,
-          referenceUrl: r.referenceUrl || null,
-          detailsJson: r.notes ? { notes: r.notes } : undefined,
-        })),
-      });
-    }
 
     await recordAuditLog({
       tripId: trip.id,
@@ -283,10 +239,6 @@ export const tripService = {
       entityId: trip.id,
       details: { title: trip.title, destination: trip.destinationName, status: trip.status },
     });
-
-    if (idempotencyKey) {
-      await cacheSet(`idem:trip:create:${userId}:${idempotencyKey}`, trip.id, 300);
-    }
 
     return trip;
   },
@@ -364,7 +316,7 @@ export const tripService = {
     const { trip } = await requireTripAccess(tripId, "EDITOR");
     const parsed = tripUpdateSchema.parse(rawInput);
 
-    const { expectedVersion, startDate, endDate, allocationPrefs, ...fields } = parsed;
+    const { expectedVersion, startDate, endDate, allocationPrefs, existingReservations, ...fields } = parsed;
     const patchData = {
       ...fields,
       ...(allocationPrefs !== undefined ? { allocationPrefs } : {}),
@@ -386,7 +338,13 @@ export const tripService = {
     const updated = await tripRepository.updateOptimistic(
       tripId,
       expectedVersion ?? trip.version,
-      patchData
+      patchData,
+      {
+        reservations: existingReservations,
+        budgetCategories: allocationPrefs
+          ? computeAllocatedCategories(patchData.totalBudget ?? Number(trip.totalBudget), allocationPrefs)
+          : undefined,
+      }
     );
 
     await recordAuditLog({

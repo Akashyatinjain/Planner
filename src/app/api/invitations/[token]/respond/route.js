@@ -1,3 +1,4 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/authorization";
@@ -10,6 +11,7 @@ const respondSchema = z.object({
 
 export async function POST(request, { params }) {
   try {
+    verifyOriginCsrf(request);
     const user = await requireAuth();
     const { token } = await params;
     const body = await readJson(request);
@@ -40,6 +42,11 @@ export async function POST(request, { params }) {
       return apiError("This invitation was issued to a different email address.", 403);
     }
 
+    if (invite.email && !user.emailVerified) {
+      return apiError("Verify your email address before responding to this invitation.", 403);
+    }
+    if (user.id === invite.trip.ownerId) return apiError("You already own this trip.", 400);
+
     const claimed = await prisma.$transaction(async (tx) => {
       const result = await tx.tripInvitation.updateMany({
         where: { id: invite.id, status: "PENDING", expiresAt: { gt: new Date() } },
@@ -49,7 +56,7 @@ export async function POST(request, { params }) {
       });
       if (!result.count) return false;
 
-      if (action === "ACCEPT" && user.id !== invite.trip.ownerId) {
+      if (action === "ACCEPT") {
         await tx.tripMember.upsert({
           where: { tripId_userId: { tripId: invite.tripId, userId: user.id } },
           update: {},

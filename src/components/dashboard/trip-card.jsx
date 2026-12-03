@@ -39,8 +39,9 @@ export function TripCard({ trip, currentUserId, onDelete, viewMode = "grid" }) {
       : regionTheme.illustration;
 
   const memberRecord = (trip.members || []).find((m) => m.userId === currentUserId);
-  const isOwner = trip.ownerId === currentUserId || memberRecord?.role === "OWNER";
-  const canEdit = isOwner || memberRecord?.role === "EDITOR";
+  const isOwner = trip.ownerId === currentUserId;
+  const role = trip.currentUserRole || memberRecord?.role;
+  const canEdit = isOwner || role === "EDITOR" || role === "OWNER";
 
   const badgeVariant =
     statusInfo.tone === "success"

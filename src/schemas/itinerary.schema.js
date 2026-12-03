@@ -60,6 +60,9 @@ export const activityUpdateSchema = z.object({
 export const activityReorderSchema = z.object({
   dayId: z.string().min(1),
   orderedActivityIds: z.array(z.string().min(1)).min(1),
-  targetDayId: z.string().optional(),
-  activityId: z.string().optional(),
-});
+  targetDayId: z.string().min(1).optional(),
+  activityId: z.string().min(1).optional(),
+}).refine(
+  ({ targetDayId, activityId }) => Boolean(targetDayId) === Boolean(activityId),
+  { message: "Moving an activity requires both its ID and a destination day.", path: ["targetDayId"] }
+);

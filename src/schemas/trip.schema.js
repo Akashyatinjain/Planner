@@ -1,9 +1,31 @@
 import { z } from "zod";
+import { CURRENCIES } from "@/lib/constants";
 import { optionalSafeExternalUrlSchema } from "@/server/security/url-validator";
 
-const tripDate = z
-  .string()
-  .refine((value) => Number.isFinite(Date.parse(value)), "Enter a valid date.");
+export const calendarDateSchema = z.string().trim().refine((value) => {
+  if (!/^\d{4}-\d{2}-\d{2}(?:T|$)/.test(value) || !Number.isFinite(Date.parse(value))) return false;
+  const date = value.slice(0, 10);
+  return new Date(date).toISOString().slice(0, 10) === date;
+}, "Enter a valid calendar date.").transform((value) => value.slice(0, 10));
+
+const latitude = z.number().min(-90).max(90).nullable().optional();
+const longitude = z.number().min(-180).max(180).nullable().optional();
+const clockTime = z.union([z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Enter a valid time."), z.literal("")])
+  .transform((value) => value || null).nullable().optional();
+export const MAX_BUDGET_MAJOR = 9_999_999_999.99;
+const positiveBudget = z.coerce.number().finite().positive("Budget must be greater than 0").max(MAX_BUDGET_MAJOR);
+const additionalDestination = z.union([
+  z.string().trim().min(1).max(200),
+  z.object({
+    name: z.string().trim().min(1).max(200),
+    city: z.string().nullable().optional(),
+    country: z.string().nullable().optional(),
+    latitude,
+    longitude,
+    timezone: z.string().max(64).nullable().optional(),
+    placeReferenceId: z.string().nullable().optional(),
+  }),
+]);
 
 export const tripStatusSchema = z.enum([
   "DRAFT",
@@ -16,6 +38,7 @@ export const tripStatusSchema = z.enum([
 ]);
 
 export const existingReservationSchema = z.object({
+  id: z.string().min(1).optional(),
   entityType: z.enum(["ACCOMMODATION", "TRANSPORT", "ACTIVITY"]).default("ACCOMMODATION"),
   title: z.string().trim().min(1).max(120),
   provider: z.string().trim().max(80).optional(),
@@ -35,102 +58,68 @@ export const budgetAllocationSchema = z
   })
   .optional();
 
-export const tripCreateSchema = z
-  .object({
-    title: z.string().trim().min(2).max(120).optional(),
-    originName: z.string().trim().min(2, "Starting location is required"),
-    originLat: z.number().nullable().optional(),
-    originLng: z.number().nullable().optional(),
-    destinationName: z.string().trim().min(2, "Primary destination is required"),
-    destinationCountry: z.string().trim().nullable().optional(),
-    destinationCity: z.string().trim().nullable().optional(),
-    destinationLat: z.number().nullable().optional(),
-    destinationLng: z.number().nullable().optional(),
-    timezone: z.string().trim().max(64).optional(),
-    additionalDestinations: z.array(z.any()).optional().default([]),
-    isRoundTrip: z.boolean().optional().default(true),
-
-    startDate: tripDate,
-    endDate: tripDate,
-    flexibleDates: z.boolean().optional().default(false),
-    arrivalTime: z.string().nullable().optional(),
-    departureTime: z.string().nullable().optional(),
-
-    travellerType: z
-      .enum(["SOLO", "COUPLE", "FAMILY", "FRIENDS", "GROUP"])
-      .optional()
-      .default("SOLO"),
-    adultsCount: z.coerce.number().int().min(1).max(50).optional().default(1),
-    childrenCount: z.coerce.number().int().min(0).max(50).optional().default(0),
-
-    totalBudget: z.coerce.number().positive("Budget must be greater than 0"),
-    currency: z.string().min(3).max(5).optional().default("INR"),
-    isPerPersonBudget: z.boolean().optional().default(false),
-    travelStyle: z.enum(["BUDGET", "STANDARD", "LUXURY"]).optional().default("STANDARD"),
-    includesTransport: z.boolean().optional().default(false),
-    includesAccommodation: z.boolean().optional().default(true),
-    allocationPrefs: budgetAllocationSchema,
-
-    interests: z.array(z.string()).optional().default([]),
-    transportModes: z.array(z.string()).optional().default([]),
-    accommodationPrefs: z.array(z.string()).optional().default([]),
-
-    pace: z.enum(["RELAXED", "BALANCED", "PACKED"]).optional().default("BALANCED"),
-    accessibilityNeeds: z.string().max(400).nullable().optional(),
-    dietaryPrefs: z.array(z.string()).optional().default([]),
-    mustVisit: z.array(z.string()).optional().default([]),
-    placesToAvoid: z.array(z.string()).optional().default([]),
-    maxDailyTravelMinutes: z.coerce.number().int().min(15).max(720).nullable().optional(),
-    preferredWakeTime: z.string().nullable().optional(),
-    preferredEndTime: z.string().nullable().optional(),
-    additionalInstructions: z.string().max(1500).nullable().optional(),
-    existingReservations: z.array(existingReservationSchema).max(20).optional().default([]),
-
-    status: tripStatusSchema.optional().default("PLANNING"),
-  })
-  .refine(
-    (data) => {
-      const start = new Date(data.startDate);
-      const end = new Date(data.endDate);
-      return !Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime()) && end >= start;
-    },
-    { message: "Return date cannot be earlier than departure date.", path: ["endDate"] }
-  );
-
-export const tripUpdateSchema = z.object({
+const tripFields = z.object({
   title: z.string().trim().min(2).max(120).optional(),
-  summary: z.string().max(1500).nullable().optional(),
-  originName: z.string().trim().min(2).optional(),
-  originLat: z.number().nullable().optional(),
-  originLng: z.number().nullable().optional(),
-  destinationName: z.string().trim().min(2).optional(),
+  originName: z.string().trim().min(2, "Starting location is required"),
+  originLat: latitude,
+  originLng: longitude,
+  destinationName: z.string().trim().min(2, "Primary destination is required"),
   destinationCountry: z.string().trim().nullable().optional(),
   destinationCity: z.string().trim().nullable().optional(),
-  destinationLat: z.number().nullable().optional(),
-  destinationLng: z.number().nullable().optional(),
-  additionalDestinations: z.array(z.any()).optional(),
-  isRoundTrip: z.boolean().optional(),
-  status: tripStatusSchema.optional(),
-  totalBudget: z.coerce.number().positive().optional(),
-  currency: z.string().min(3).max(5).optional(),
-  isPerPersonBudget: z.boolean().optional(),
-  travelStyle: z.enum(["BUDGET", "STANDARD", "LUXURY"]).optional(),
-  includesTransport: z.boolean().optional(),
-  includesAccommodation: z.boolean().optional(),
+  destinationLat: latitude,
+  destinationLng: longitude,
+  timezone: z.string().trim().max(64).optional(),
+  additionalDestinations: z.array(additionalDestination).max(12).optional().default([]),
+  isRoundTrip: z.boolean().optional().default(true),
+
+  startDate: calendarDateSchema,
+  endDate: calendarDateSchema,
+  flexibleDates: z.boolean().optional().default(false),
+  arrivalTime: clockTime,
+  departureTime: clockTime,
+
+  travellerType: z
+    .enum(["SOLO", "COUPLE", "FAMILY", "FRIENDS", "GROUP"])
+    .optional()
+    .default("SOLO"),
+  adultsCount: z.coerce.number().int().min(1).max(50).optional().default(1),
+  childrenCount: z.coerce.number().int().min(0).max(50).optional().default(0),
+
+  totalBudget: positiveBudget,
+  currency: z.string().trim().toUpperCase()
+    .refine((code) => CURRENCIES.some((currency) => currency.code === code), "Choose a supported currency.")
+    .optional().default("INR"),
+  isPerPersonBudget: z.boolean().optional().default(false),
+  travelStyle: z.enum(["BUDGET", "STANDARD", "LUXURY"]).optional().default("STANDARD"),
+  includesTransport: z.boolean().optional().default(false),
+  includesAccommodation: z.boolean().optional().default(true),
   allocationPrefs: budgetAllocationSchema,
-  interests: z.array(z.string()).optional(),
-  transportModes: z.array(z.string()).optional(),
-  accommodationPrefs: z.array(z.string()).optional(),
-  pace: z.enum(["RELAXED", "BALANCED", "PACKED"]).optional(),
-  dietaryPrefs: z.array(z.string()).optional(),
-  mustVisit: z.array(z.string()).optional(),
-  placesToAvoid: z.array(z.string()).optional(),
-  maxDailyTravelMinutes: z.coerce.number().int().min(15).max(720).nullable().optional(),
-  preferredWakeTime: z.string().nullable().optional(),
+
+  interests: z.array(z.string()).optional().default([]),
+  transportModes: z.array(z.string()).optional().default([]),
+  accommodationPrefs: z.array(z.string()).optional().default([]),
+
+  pace: z.enum(["RELAXED", "BALANCED", "PACKED"]).optional().default("BALANCED"),
   accessibilityNeeds: z.string().max(400).nullable().optional(),
+  dietaryPrefs: z.array(z.string()).optional().default([]),
+  mustVisit: z.array(z.string()).optional().default([]),
+  placesToAvoid: z.array(z.string()).optional().default([]),
+  maxDailyTravelMinutes: z.coerce.number().int().min(15).max(720).nullable().optional(),
+  preferredWakeTime: clockTime,
+  preferredEndTime: clockTime,
   additionalInstructions: z.string().max(1500).nullable().optional(),
-  startDate: tripDate.optional(),
-  endDate: tripDate.optional(),
+  existingReservations: z.array(existingReservationSchema).max(20).optional().default([]),
+
+  status: tripStatusSchema.optional().default("PLANNING"),
+});
+
+export const tripCreateSchema = tripFields.refine(
+  ({ startDate, endDate }) => endDate >= startDate,
+  { message: "Return date cannot be earlier than departure date.", path: ["endDate"] }
+);
+
+export const tripUpdateSchema = tripFields.partial().extend({
+  summary: z.string().max(1500).nullable().optional(),
   expectedVersion: z.number().int().optional(),
 });
 
@@ -138,6 +127,6 @@ export const tripListQuerySchema = z.object({
   q: z.string().trim().max(100).optional(),
   status: z.string().trim().optional(),
   sort: z.enum(["startDate", "budget", "updated", "created"]).optional().default("startDate"),
-  page: z.coerce.number().int().min(1).optional().default(1),
+  page: z.coerce.number().int().min(1).max(10000).optional().default(1),
   limit: z.coerce.number().int().min(1).max(50).optional().default(20),
 });

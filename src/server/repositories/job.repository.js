@@ -1,4 +1,8 @@
 import { prisma } from "@/lib/db";
+import { ConflictError } from "@/lib/errors";
+import { lockTripWrites } from "./base";
+
+export const TERMINAL_JOB_STATUSES = ["COMPLETED", "FAILED", "CANCELLED"];
 
 const STAGE_PROGRESS = {
   QUEUED: 5,
@@ -24,44 +28,62 @@ export const jobRepository = {
     });
   },
 
-  async findByIdempotencyKey(idempotencyKey) {
-    if (!idempotencyKey) return null;
-    return prisma.generationJob.findUnique({
-      where: { idempotencyKey },
-    });
-  },
+  async reserveJob({ tripId, requestedById, targetDayNumber, requestKey, legacyKey }) {
+    return prisma.$transaction(async (tx) => {
+      // A trip row serializes reservation across web processes without changing its version.
+      await lockTripWrites(tx, tripId);
+      if (requestKey) {
+        const previous = await tx.generationJob.findFirst({
+          where: {
+            tripId,
+            requestedById,
+            idempotencyKey: { in: [requestKey, legacyKey] },
+            targetDayNumber,
+          },
+        });
+        if (previous) return { job: previous, deduplicated: true };
+      }
 
-  async findInFlightForTrip(tripId) {
-    return prisma.generationJob.findFirst({
-      where: {
-        tripId,
-        status: {
-          in: [
-            "QUEUED",
-            "FETCHING_DATA",
-            "VERIFYING_PLACES",
-            "OPTIMIZING_ROUTES",
-            "GENERATING",
-            "VALIDATING",
-          ],
+      // Detached work may disappear when the instance is replaced.
+      await tx.generationJob.updateMany({
+        where: {
+          tripId,
+          bullJobId: null,
+          status: { notIn: TERMINAL_JOB_STATUSES },
+          updatedAt: { lt: new Date(Date.now() - 30 * 60_000) },
         },
-      },
-      orderBy: { createdAt: "desc" },
-    });
-  },
+        data: {
+          status: "FAILED",
+          currentStage: "FAILED",
+          progressPct: 100,
+          errorCode: "JOB_INTERRUPTED",
+          errorMessage: "This generation was interrupted. Start a new generation to try again.",
+        },
+      });
 
-  async createJob({ tripId, requestedById, idempotencyKey = null, bullJobId = null }) {
-    return prisma.generationJob.create({
-      data: {
-        tripId,
-        requestedById,
-        idempotencyKey,
-        bullJobId,
-        status: "QUEUED",
-        currentStage: "QUEUED",
-        progressPct: STAGE_PROGRESS.QUEUED,
-      },
-    });
+      const active = await tx.generationJob.findFirst({
+        where: { tripId, status: { notIn: TERMINAL_JOB_STATUSES } },
+        select: { id: true, status: true },
+      });
+      if (active) {
+        throw new ConflictError("An itinerary generation job is already running for this trip.", [
+          { activeJobId: active.id, status: active.status },
+        ]);
+      }
+
+      const job = await tx.generationJob.create({
+        data: {
+          tripId,
+          requestedById,
+          targetDayNumber,
+          idempotencyKey: requestKey,
+          status: "QUEUED",
+          currentStage: "QUEUED",
+          progressPct: STAGE_PROGRESS.QUEUED,
+        },
+      });
+      return { job, deduplicated: false };
+    }, { maxWait: 5000, timeout: 10000 });
   },
 
   async attachBullJobId(jobId, bullJobId) {
@@ -71,9 +93,9 @@ export const jobRepository = {
     });
   },
 
-  async updateStage(jobId, status, extra = {}) {
-    return prisma.generationJob.update({
-      where: { id: jobId },
+  async updateStage(jobId, status, extra = {}, expectedStatuses) {
+    const [updated] = await prisma.generationJob.updateManyAndReturn({
+      where: { id: jobId, status: expectedStatuses ? { in: expectedStatuses } : { notIn: TERMINAL_JOB_STATUSES } },
       data: {
         status,
         currentStage: status,
@@ -84,6 +106,7 @@ export const jobRepository = {
         ...extra,
       },
     });
+    return updated ?? prisma.generationJob.findUnique({ where: { id: jobId } });
   },
 
   async isCancelled(jobId) {

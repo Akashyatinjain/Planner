@@ -1,3 +1,4 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import { z } from "zod";
 import { AuthzError, requireTripAccess } from "@/lib/authorization";
 import { apiSuccess, handleApiError, readJson } from "@/lib/api-response";
@@ -25,6 +26,7 @@ const createActivitySchema = z.object({
 
 export async function POST(request, { params }) {
   try {
+    verifyOriginCsrf(request);
     const { tripId } = await params;
     const { user, trip } = await requireTripAccess(tripId, "EDITOR");
     const body = await readJson(request);

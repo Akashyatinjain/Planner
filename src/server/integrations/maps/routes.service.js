@@ -10,12 +10,10 @@ const ORS_PROFILES = {
   WALKING: "foot-walking",
   CYCLING: "cycling-regular",
   DRIVING: "driving-car",
-  TRANSIT: "driving-car",
 };
 
 const GOOGLE_MODES = {
   WALKING: "WALK",
-  CYCLING: "BICYCLE",
   DRIVING: "DRIVE",
   TRANSIT: "TRANSIT",
 };
@@ -30,6 +28,18 @@ const FALLBACK_SPEED_KMH = {
 function isMountainCorridor(points) {
   // India Himalayan / Western Ghat mountain heuristic flag (elevated road winding lowers speeds)
   return points.some((p) => p.latitude >= 29.5 && p.longitude >= 75 && p.longitude <= 95);
+}
+
+function hasValidCoordinates({ latitude, longitude }) {
+  return Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
+    Number.isFinite(longitude) && Math.abs(longitude) <= 180;
+}
+
+function hasCompleteMatrix(matrix, size) {
+  return Array.isArray(matrix) && matrix.length === size && matrix.every(
+    (row) => Array.isArray(row) && row.length === size &&
+      row.every((value) => Number.isFinite(value) && value >= 0)
+  );
 }
 
 async function callOpenRouteServiceMatrix(points, mode) {
@@ -54,16 +64,16 @@ async function callOpenRouteServiceMatrix(points, mode) {
     8000
   );
 
-  if (!ok || !Array.isArray(json?.distances) || !Array.isArray(json?.durations)) {
-    throw new Error("OpenRouteService matrix request failed");
+  if (!ok || !hasCompleteMatrix(json?.distances, points.length) || !hasCompleteMatrix(json?.durations, points.length)) {
+    throw new Error("OpenRouteService returned an incomplete route matrix");
   }
 
   return {
     distancesKm: json.distances.map((row) =>
-      row.map((d) => (d === null ? 0 : Math.round(d * 100) / 100))
+      row.map((d) => Math.round(d * 100) / 100)
     ),
     durationsMin: json.durations.map((row) =>
-      row.map((s) => (s === null ? 0 : Math.round(s / 60)))
+      row.map((s) => Math.round(s / 60))
     ),
     method: "openrouteservice",
     verificationStatus: "VERIFIED",
@@ -74,7 +84,7 @@ async function callOpenRouteServiceMatrix(points, mode) {
 async function callGoogleRoutesMatrix(points, mode) {
   const key = process.env.GOOGLE_MAPS_SERVER_API_KEY;
   if (!key || points.length > 25) return null;
-  const travelMode = GOOGLE_MODES[mode] || "DRIVE";
+  const travelMode = GOOGLE_MODES[mode];
 
   const waypoints = points.map((p) => ({
     waypoint: { location: { latLng: { latitude: p.latitude, longitude: p.longitude } } },
@@ -87,7 +97,7 @@ async function callGoogleRoutesMatrix(points, mode) {
       headers: {
         "Content-Type": "application/json",
         "X-Goog-Api-Key": key,
-        "X-Goog-FieldMask": "originIndex,destinationIndex,distanceMeters,duration,condition",
+        "X-Goog-FieldMask": "originIndex,destinationIndex,distanceMeters,duration,condition,status",
       },
       body: JSON.stringify({
         origins: waypoints,
@@ -103,16 +113,25 @@ async function callGoogleRoutesMatrix(points, mode) {
   }
 
   const n = points.length;
-  const distancesKm = Array.from({ length: n }, () => Array(n).fill(0));
-  const durationsMin = Array.from({ length: n }, () => Array(n).fill(0));
+  const emptyMatrix = () => Array.from({ length: n }, (_, i) =>
+    Array.from({ length: n }, (_, j) => (i === j ? 0 : null))
+  );
+  const distancesKm = emptyMatrix();
+  const durationsMin = emptyMatrix();
 
   for (const item of json) {
-    const i = item.originIndex;
-    const j = item.destinationIndex;
-    if (i == null || j == null || i === j) continue;
-    distancesKm[i][j] = Math.round(((item.distanceMeters || 0) / 1000) * 100) / 100;
-    const sec = Number(String(item.duration || "0s").replace("s", "")) || 0;
-    durationsMin[i][j] = Math.max(1, Math.round(sec / 60));
+    // Protobuf JSON can omit index zero and zero-valued distances.
+    const { originIndex: i = 0, destinationIndex: j = 0 } = item;
+    if (!Number.isInteger(i) || !Number.isInteger(j) || i < 0 || i >= n || j < 0 || j >= n || i === j) continue;
+    if (item.condition !== "ROUTE_EXISTS" || item.status?.code) continue;
+    const distance = item.distanceMeters ?? 0;
+    const seconds = /^\d+(?:\.\d+)?s$/.test(item.duration) ? Number(item.duration.slice(0, -1)) : NaN;
+    if (!Number.isFinite(distance) || distance < 0 || !Number.isFinite(seconds)) continue;
+    distancesKm[i][j] = Math.round(distance / 10) / 100;
+    durationsMin[i][j] = Math.ceil(seconds / 60);
+  }
+  if (!hasCompleteMatrix(distancesKm, n) || !hasCompleteMatrix(durationsMin, n)) {
+    throw new Error("Google Routes returned an incomplete route matrix");
   }
 
   return {
@@ -126,11 +145,12 @@ async function callGoogleRoutesMatrix(points, mode) {
 
 export const routesIntegrationService = {
   async computeMatrix(points, mode = "DRIVING", { userId = null, tripId = null } = {}) {
+    if (!points.every(hasValidCoordinates)) throw new RangeError("Route points require valid coordinates.");
     const n = points.length;
     if (n <= 1) {
       return {
-        distancesKm: [[0]],
-        durationsMin: [[0]],
+        distancesKm: n ? [[0]] : [],
+        durationsMin: n ? [[0]] : [],
         method: "single-stop",
         verificationStatus: "VERIFIED",
         isApproximate: false,
@@ -144,9 +164,13 @@ export const routesIntegrationService = {
       (pref === "openrouteservice" || pref === "auto") &&
       Boolean(process.env.OPENROUTESERVICE_API_KEY);
 
-    if (useGoogle || useOrs) {
-      const providerName = useGoogle ? "google-routes" : "openrouteservice";
-      const cacheKey = `routes:matrix:${providerName}:${mode}:${points
+    const providers = [];
+    const googleLimit = mode === "TRANSIT" ? 10 : 25;
+    if (n <= googleLimit && GOOGLE_MODES[mode] && useGoogle) providers.push(["google-routes", callGoogleRoutesMatrix]);
+    if (n <= 25 && mode !== "TRANSIT" && useOrs) providers.push(["openrouteservice", callOpenRouteServiceMatrix]);
+
+    for (const [providerName, callMatrix] of providers) {
+      const cacheKey = `routes:matrix:v2:${providerName}:${mode}:${points
         .map((p) => `${p.latitude.toFixed(4)},${p.longitude.toFixed(4)}`)
         .join("|")}`;
 
@@ -154,11 +178,7 @@ export const routesIntegrationService = {
         return await withSingleflightCache(cacheKey, 3600 * 6, async () => {
           const started = Date.now();
           try {
-            const data = await withCircuitBreaker(providerName, () =>
-              useGoogle
-                ? callGoogleRoutesMatrix(points, mode)
-                : callOpenRouteServiceMatrix(points, mode)
-            );
+            const data = await withCircuitBreaker(providerName, () => callMatrix(points, mode));
             await logProviderCall({
               userId,
               tripId,
@@ -223,15 +243,13 @@ export const routesIntegrationService = {
   },
 
   async computePolyline(points, mode = "DRIVING") {
-    const valid = points.filter(
-      (p) => p.latitude != null && p.longitude != null
-    );
-    if (valid.length < 2) return null;
+    if (points.length < 2 || !points.every(hasValidCoordinates)) return null;
 
     const key = process.env.OPENROUTESERVICE_API_KEY;
-    const profile = ORS_PROFILES[mode] || "driving-car";
+    const pref = process.env.ROUTES_PROVIDER || "auto";
+    const profile = ORS_PROFILES[mode];
 
-    if (key) {
+    if (key && profile && (pref === "auto" || pref === "openrouteservice")) {
       try {
         const { ok, json } = await fetchExternalJson(
           `https://api.openrouteservice.org/v2/directions/${profile}/geojson`,
@@ -242,13 +260,15 @@ export const routesIntegrationService = {
               "Content-Type": "application/json",
             },
             body: JSON.stringify({
-              coordinates: valid.map((p) => [p.longitude, p.latitude]),
+              coordinates: points.map((p) => [p.longitude, p.latitude]),
             }),
           },
           8000
         );
         const coords = ok ? json?.features?.[0]?.geometry?.coordinates : null;
-        if (Array.isArray(coords) && coords.length > 0) {
+        if (Array.isArray(coords) && coords.length >= 2 && coords.every(
+          (point) => Array.isArray(point) && hasValidCoordinates({ longitude: point[0], latitude: point[1] })
+        )) {
           return {
             type: "LineString",
             coordinates: coords,
@@ -264,7 +284,7 @@ export const routesIntegrationService = {
 
     return {
       type: "LineString",
-      coordinates: valid.map((p) => [p.longitude, p.latitude]),
+      coordinates: points.map((p) => [p.longitude, p.latitude]),
       method: "straight-line-approximate",
       verificationStatus: "ESTIMATED",
       isApproximate: true,

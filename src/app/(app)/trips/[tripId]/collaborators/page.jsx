@@ -84,6 +84,7 @@ export default async function TripCollaboratorsPage({ params }) {
       initialNotes={trip.sharedNotes}
       initialAuditLogs={trip.auditLogs}
       activities={trip.activities}
+      realtimeEnabled={Boolean(process.env.ABLY_API_KEY)}
       currentUser={{ id: user.id, name: user.name, image: user.image }}
       role={role}
     />

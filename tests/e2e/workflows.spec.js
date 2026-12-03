@@ -3,6 +3,7 @@ import { test, expect } from "@playwright/test";
 test.describe("TripCraft AI cross-viewport & edge workflow verification", () => {
   const viewports = [
     { name: "desktop", width: 1280, height: 800 },
+    { name: "tablet", width: 820, height: 1180 },
     { name: "mobile", width: 390, height: 844 },
   ];
 

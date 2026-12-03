@@ -66,6 +66,15 @@ describe("expense splitting & greedy settlement engine", () => {
     expect(shareSplits.map((s) => s.owedAmount)).toEqual([600, 300]);
   });
 
+  it("never allocates negative or extra paise when multiple weights round up", () => {
+    const participants = Array.from({ length: 6 }, (_, index) => ({ userId: String(index), value: 1 }));
+    const splits = calculateExpenseSplits({ totalAmount: 0.03, splitMethod: "SHARES", participants });
+    expect(splits.map((split) => split.owedAmount)).toEqual([0.01, 0.01, 0.01, 0, 0, 0]);
+    expect(() => calculateExpenseSplits({
+      totalAmount: 1, splitMethod: "EXACT", participants: [{ userId: "a", value: 0.99 }],
+    })).toThrow(/must add up/);
+  });
+
   it("computes net balances and minimal greedy settlements", () => {
     const expenses = [
       {

@@ -19,7 +19,7 @@ export default defineConfig({
       },
     },
   ],
-  webServer: process.env.CI
+  webServer: process.env.PLAYWRIGHT_BASE_URL
     ? undefined
     : {
         command: `npx next dev -p ${port}`,

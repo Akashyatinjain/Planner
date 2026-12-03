@@ -49,6 +49,7 @@ export function MembersCollaborationClient({
   initialAuditLogs,
   activities,
   currentUser,
+  realtimeEnabled,
   role,
 }) {
   const router = useRouter();
@@ -81,7 +82,7 @@ export function MembersCollaborationClient({
     if (eventName === "collaboration.updated") {
       router.refresh();
     }
-  });
+  }, realtimeEnabled);
 
   const onlineIds = new Set(onlineMembers.map((m) => m.clientId));
 
@@ -348,9 +349,9 @@ export function MembersCollaborationClient({
                   </div>
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
                     <div className="flex-1 space-y-1.5">
-                      <Label>Permission Level</Label>
+                      <Label htmlFor="invite-permission">Permission Level</Label>
                       <Select value={inviteRole} onValueChange={setInviteRole}>
-                        <SelectTrigger>
+                        <SelectTrigger id="invite-permission">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>

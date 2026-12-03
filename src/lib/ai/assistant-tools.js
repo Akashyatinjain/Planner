@@ -5,7 +5,6 @@ import { optimizeDayActivities } from "../routing";
 import { roundMoney } from "../money";
 import { placesIntegrationService } from "@/server/integrations/places/places.service";
 import { weatherIntegrationService } from "@/server/integrations/weather/weather.service";
-import { routesIntegrationService } from "@/server/integrations/maps/routes.service";
 import { validateGeneratedItinerary } from "@/server/planner/itinerary-validator";
 import { NotFoundError } from "../errors";
 
@@ -132,17 +131,7 @@ export const ASSISTANT_TOOLS = {
     });
     if (!day) throw new NotFoundError(`Day ${dayNumber} not found`);
 
-    const coordPoints = day.activities.filter(
-      (a) => a.latitude != null && a.longitude != null
-    );
-    const matrix =
-      coordPoints.length >= 2
-        ? await routesIntegrationService.computeDistanceMatrix(coordPoints, mode, {
-            tripId,
-            userId,
-          })
-        : null;
-    const opt = await optimizeDayActivities(day.activities, { mode });
+    const opt = await optimizeDayActivities(day.activities, { mode, tripId, userId });
 
     return {
       type: "OPTIMIZE_ROUTE",
@@ -153,8 +142,8 @@ export const ASSISTANT_TOOLS = {
       timeSavedMin: opt.timeSavedMin,
       originalDistanceKm: opt.originalDistanceKm,
       optimizedDistanceKm: opt.optimizedDistanceKm,
-      verificationStatus: matrix?.verificationStatus || "ESTIMATED",
-      method: matrix?.method || "haversine-approximate",
+      verificationStatus: opt.verificationStatus,
+      method: opt.method,
     };
   },
 

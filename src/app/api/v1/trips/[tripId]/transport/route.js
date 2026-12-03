@@ -4,6 +4,8 @@ import { requireTripAccess } from "@/lib/authorization";
 import { verifyOriginCsrf } from "@/server/security/csrf";
 import { optionalSafeExternalUrlSchema } from "@/server/security/url-validator";
 import { majorToMinor, normalizeBigInt } from "@/server/repositories/base";
+import { mutateItinerary } from "@/lib/itinerary-helpers";
+import { MAX_BUDGET_MAJOR } from "@/schemas/trip.schema";
 import { NotFoundError } from "@/lib/errors";
 import { recordAuditLog } from "@/lib/audit";
 import { apiV1Success, handleV1ApiError, readV1Json, resolveRequestId } from "@/lib/response";
@@ -15,14 +17,17 @@ const transportCreateSchema = z.object({
   serviceNumber: z.string().trim().max(60).nullable().optional(),
   originName: z.string().trim().min(2).max(120),
   destinationName: z.string().trim().min(2).max(120),
-  departAtUtc: z.string().nullable().optional(),
-  arriveAtUtc: z.string().nullable().optional(),
+  departAtUtc: z.string().datetime({ offset: true }).nullable().optional(),
+  arriveAtUtc: z.string().datetime({ offset: true }).nullable().optional(),
   isOvernight: z.boolean().optional().default(false),
-  estimatedFare: z.coerce.number().nonnegative().default(0),
+  estimatedFare: z.coerce.number().finite().nonnegative().max(MAX_BUDGET_MAJOR).default(0),
   isPerPerson: z.boolean().optional().default(true),
   bookingUrl: optionalSafeExternalUrlSchema,
   isConfirmed: z.boolean().optional().default(false),
   notes: z.string().max(1000).nullable().optional(),
+}).refine(({ departAtUtc, arriveAtUtc }) => !departAtUtc || !arriveAtUtc || Date.parse(arriveAtUtc) > Date.parse(departAtUtc), {
+  message: "Arrival must be after departure.",
+  path: ["arriveAtUtc"],
 });
 
 function serializeSegment(seg) {
@@ -58,7 +63,7 @@ export async function POST(request, { params }) {
     const body = await readV1Json(request);
     const input = transportCreateSchema.parse(body);
 
-    const segment = await prisma.transportSegment.create({
+    const segment = await mutateItinerary(tripId, (tx) => tx.transportSegment.create({
       data: {
         tripId,
         legType: input.legType,
@@ -75,11 +80,12 @@ export async function POST(request, { params }) {
         isPerPerson: input.isPerPerson,
         currency: trip.currency,
         bookingUrl: input.bookingUrl || null,
-        verificationStatus: input.isConfirmed ? "VERIFIED" : "ESTIMATED",
+        sourceProvider: "MANUAL",
+        verificationStatus: "ESTIMATED",
         isConfirmed: input.isConfirmed,
         notes: input.notes || null,
       },
-    });
+    }));
 
     await recordAuditLog({
       tripId,
@@ -105,7 +111,10 @@ export async function DELETE(request, { params }) {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");
     if (!id) throw new NotFoundError("Transport segment id required.");
-    await prisma.transportSegment.deleteMany({ where: { id, tripId } });
+    await mutateItinerary(tripId, async (tx) => {
+      const { count } = await tx.transportSegment.deleteMany({ where: { id, tripId } });
+      if (!count) throw new NotFoundError("Transport segment not found.");
+    });
     return apiV1Success({ deleted: true }, { requestId });
   } catch (error) {
     return handleV1ApiError(error, { requestId, route: "DELETE /api/v1/trips/[tripId]/transport" });

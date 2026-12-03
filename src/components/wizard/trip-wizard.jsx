@@ -19,6 +19,7 @@ import { Progress } from "@/components/ui/progress";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { calculateDurationDays, cn } from "@/lib/utils";
 import { mulMoney } from "@/lib/money";
+import { MAX_ITINERARY_DAYS } from "@/lib/constants";
 
 const STEPS = [
   { id: 1, title: "Trip Basics" },
@@ -28,10 +29,12 @@ const STEPS = [
   { id: 5, title: "Review & Generate" },
 ];
 
-export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaults = {} }) {
+export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaults = {}, userId }) {
   const router = useRouter();
   const {
     step,
+    ownerId,
+    bindOwner,
     form,
     draftTripId,
     draftVersion,
@@ -48,23 +51,25 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
   const [activeJob, setActiveJob] = useState(null);
   const [generationError, setGenerationError] = useState("");
   const savedGenerationTrip = useRef(null);
+  const creationRequest = useRef(null);
   const [cancellingGeneration, setCancellingGeneration] = useState(false);
 
   useEffect(() => {
+    if (userId) bindOwner(userId);
     if (initialDraft) {
       loadServerDraft(initialDraft);
       return;
     }
     if (Object.keys(prefillParams).length > 0) {
       prefillFromParams(prefillParams);
-    } else if (userDefaults?.preferredCurrency && !form.originName) {
+    } else if (userDefaults?.preferredCurrency && !useWizardStore.getState().form.originName) {
       updateForm({
         currency: userDefaults.preferredCurrency || "INR",
         originName: userDefaults.homeCity || "",
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [userId]);
 
   const durationDays =
     form.startDate && form.endDate ? calculateDurationDays(form.startDate, form.endDate) : 1;
@@ -123,25 +128,28 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
     const payload = { ...form, title: form.title?.trim() || undefined, status };
 
     if (draftTripId) {
-      try {
-        const { data } = await apiRequest(`/api/v1/trips/${draftTripId}`, {
-          method: "PATCH",
-          body: JSON.stringify({
-            ...payload,
-            expectedVersion: draftVersion,
-          }),
-        });
-        setDraftMeta(data.trip.id, data.trip.version || draftVersion + 1);
-        return data.trip;
-      } catch (err) {
-        if (err.status !== 404) throw err;
-      }
+      const { data } = await apiRequest(`/api/v1/trips/${draftTripId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          ...payload,
+          totalBudget: totalGroupBudget,
+          expectedVersion: draftVersion,
+        }),
+      });
+      setDraftMeta(data.trip.id, data.trip.version || draftVersion + 1);
+      return data.trip;
     }
 
+    const body = JSON.stringify(payload);
+    if (creationRequest.current?.body !== body) {
+      creationRequest.current = { body, key: crypto.randomUUID() };
+    }
     const { data } = await apiRequest("/api/v1/trips", {
       method: "POST",
-      body: JSON.stringify(payload),
+      body,
+      idempotencyKey: creationRequest.current.key,
     });
+    creationRequest.current = null;
     setDraftMeta(data.trip.id, data.trip.version || 1);
     return data.trip;
   }
@@ -196,6 +204,10 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
 
   async function handleGenerateItinerary() {
     if (!validateStep(1) || !validateStep(2)) return;
+    if (durationDays > MAX_ITINERARY_DAYS) {
+      toast.error(`The planner supports up to ${MAX_ITINERARY_DAYS} days. Shorten your trip dates to generate an itinerary.`);
+      return;
+    }
     setGenerating(true);
     setGenerationError("");
     setActiveJob({ status: "QUEUED", currentStage: "QUEUED", progressPct: 5 });
@@ -221,7 +233,7 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
 
       savedGenerationTrip.current = null;
       resetWizard();
-      toast.success("Your verified itinerary is ready!");
+      toast.success("Your itinerary is ready.");
       router.push(`/trips/${tripId}/itinerary`);
     } catch (err) {
       const message = err.message || "Could not generate the itinerary.";
@@ -230,6 +242,10 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
     } finally {
       setGenerating(false);
     }
+  }
+
+  if (userId && ownerId !== userId) {
+    return <p role="status" className="py-10 text-center text-muted-foreground">Loading your trip planner…</p>;
   }
 
   const progressPct = Math.round((step / STEPS.length) * 100);

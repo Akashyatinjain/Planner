@@ -1,3 +1,4 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import { prisma } from "@/lib/db";
 import { requireAuth, requireTripAccess } from "@/lib/authorization";
 import { apiSuccess, handleApiError, readJson } from "@/lib/api-response";
@@ -31,6 +32,7 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
+    verifyOriginCsrf(request);
     const user = await requireAuth();
     const body = await readJson(request);
     const result = await assistantService.chat({ user, rawInput: body });
@@ -42,6 +44,7 @@ export async function POST(request) {
 
 export async function DELETE(request) {
   try {
+    verifyOriginCsrf(request);
     const user = await requireAuth();
     const { searchParams } = new URL(request.url);
     const tripId = searchParams.get("tripId") || null;

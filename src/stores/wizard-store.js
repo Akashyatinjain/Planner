@@ -77,7 +77,12 @@ export const useWizardStore = create(
   persist(
     (set) => ({
       step: 1,
+      ownerId: null,
       form: defaultForm(),
+      bindOwner: (ownerId) =>
+        set((state) => state.ownerId === ownerId
+          ? state
+          : { ownerId, form: defaultForm(), step: 1, draftTripId: null, draftVersion: 1 }),
       draftTripId: null,
       draftVersion: 1,
 
@@ -117,7 +122,8 @@ export const useWizardStore = create(
               travellerType: trip.travellerType || "COUPLE",
               adultsCount: trip.adultsCount ?? 1,
               childrenCount: trip.childrenCount ?? 0,
-              totalBudget: Number(trip.totalBudget || 30000),
+              totalBudget: Number(trip.totalBudget ?? 30000) /
+                (trip.isPerPersonBudget ? Math.max(1, (trip.adultsCount ?? 1) + (trip.childrenCount ?? 0)) : 1),
               currency: trip.currency || "INR",
               isPerPersonBudget: trip.isPerPersonBudget ?? false,
               travelStyle: trip.travelStyle || "STANDARD",
@@ -137,14 +143,17 @@ export const useWizardStore = create(
               placesToAvoid: trip.placesToAvoid || [],
               maxDailyTravelMinutes: trip.maxDailyTravelMinutes ?? 120,
               preferredWakeTime: trip.preferredWakeTime || "08:00",
+              preferredEndTime: trip.preferredEndTime || /Preferred day end time: (\d{2}:\d{2})\.$/.exec(trip.additionalInstructions || "")?.[1] || "21:30",
               existingReservations: (trip.reservations || []).map((r) => ({
+                id: r.id,
                 entityType: r.entityType || "ACCOMMODATION",
                 title: r.title,
+                referenceUrl: r.referenceUrl || null,
                 provider: r.provider || "",
                 confirmationCode: r.confirmationCode || "",
                 notes: r.detailsJson?.notes || "",
               })),
-              additionalInstructions: trip.additionalInstructions || "",
+              additionalInstructions: (trip.additionalInstructions || "").replace(/\s*Preferred day end time: \d{2}:\d{2}\.$/, ""),
             },
           };
         }),

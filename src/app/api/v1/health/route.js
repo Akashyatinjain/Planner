@@ -11,9 +11,16 @@ export async function GET(request) {
 
   let dbStatus = "connected";
   try {
-    await prisma.$queryRaw`SELECT 1`;
+    // Check the migration-dependent columns without reading any trip or job data.
+    await prisma.$queryRaw`
+      SELECT trip."creationKey", job."targetDayNumber"
+      FROM "Trip" AS trip CROSS JOIN "GenerationJob" AS job
+      LIMIT 0
+    `;
   } catch (error) {
-    dbStatus = ["P2021", "P2022"].includes(error?.code) ? "schema_missing" : "disconnected";
+    const missingSchema = ["P2021", "P2022"].includes(error?.code) ||
+      (error?.code === "P2010" && ["42P01", "42703"].includes(error.meta?.code));
+    dbStatus = missingSchema ? "schema_missing" : "disconnected";
   }
 
   let redisStatus = "not_configured";

@@ -3,6 +3,10 @@ import { prisma } from "@/lib/db";
 
 Decimal.set({ precision: 20, rounding: Decimal.ROUND_HALF_UP });
 
+export async function lockTripWrites(tx, tripId) {
+  await tx.$queryRaw`SELECT "id" FROM "Trip" WHERE "id" = ${tripId} FOR NO KEY UPDATE`;
+}
+
 /**
  * Execute work inside a PostgreSQL transaction with configurable timeout.
  * @template T

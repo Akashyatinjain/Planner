@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const { mockTx, mockPrisma } = vi.hoisted(() => {
   const tx = {
+    $queryRaw: vi.fn(),
     expense: {
       create: vi.fn(),
       update: vi.fn(),
@@ -12,7 +13,7 @@ const { mockTx, mockPrisma } = vi.hoisted(() => {
       deleteMany: vi.fn(),
     },
     budget: {
-      updateMany: vi.fn(),
+      upsert: vi.fn(),
     },
   };
   return {
@@ -116,10 +117,12 @@ describe("Integration: Finance, Minor-Unit Expenses & Settlements", () => {
       title: "Updated Cab Fare",
       amount: 120,
       convertedAmount: 120,
+      amountMinor: 12000n,
+      convertedAmountMinor: 12000n,
       exchangeRate: 1,
       splits: [
-        { userId: "u1", owedAmount: 60, shareValue: 1 },
-        { userId: "u2", owedAmount: 60, shareValue: 1 },
+        { userId: "u1", owedAmount: 60, owedAmountMinor: 6000n, shareValue: 1 },
+        { userId: "u2", owedAmount: 60, owedAmountMinor: 6000n, shareValue: 1 },
       ],
     });
 
@@ -129,6 +132,7 @@ describe("Integration: Finance, Minor-Unit Expenses & Settlements", () => {
     });
     expect(updated.title).toBe("Updated Cab Fare");
     expect(updated.convertedAmount).toBe(120);
+    expect(JSON.parse(JSON.stringify(updated)).splits[0].owedAmountMinor).toBe(6000);
 
     mockPrisma.settlement.findFirst.mockResolvedValue({
       id: "s1",

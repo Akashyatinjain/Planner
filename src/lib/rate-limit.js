@@ -105,9 +105,7 @@ export async function enforceRateLimit(identifier, limit = 60, windowSeconds = 6
  */
 export function getClientIp(request) {
   const trustProxy = process.env.TRUST_PROXY === "true" || Boolean(process.env.VERCEL);
-  if (trustProxy) {
-    const forwarded = request.headers.get("x-forwarded-for");
-    if (forwarded) return forwarded.split(",")[0].trim();
-  }
-  return request.headers.get("x-real-ip") || "127.0.0.1";
+  if (!trustProxy) return "127.0.0.1";
+  const forwarded = request.headers.get("x-forwarded-for");
+  return forwarded?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "127.0.0.1";
 }

@@ -2,7 +2,8 @@ import { register } from "node:module";
 
 register("./alias-loader.mjs", import.meta.url);
 
-const { Worker } = await import("bullmq");
+const { Worker, UnrecoverableError } = await import("bullmq");
+const { AppError } = await import("@/lib/errors");
 const { default: IORedis } = await import("ioredis");
 const { jobRepository } = await import("@/server/repositories/job.repository");
 const { runItineraryGeneration } = await import("@/server/planner/orchestrator");
@@ -26,10 +27,7 @@ const worker = new Worker(
     const { jobId, tripId, userId, targetDayNumber = null, proposalId = null } = bullJob.data;
     logger.info("Worker picked up itinerary job", { jobId, tripId, bullJobId: bullJob.id });
 
-    await jobRepository.updateStage(jobId, "FETCHING_DATA", {
-      attempts: bullJob.attemptsMade + 1,
-    });
-
+    const attempt = bullJob.attemptsMade + 1;
     try {
       const result = await runItineraryGeneration({
         tripId,
@@ -37,14 +35,19 @@ const worker = new Worker(
         jobId,
         targetDayNumber,
         proposalId,
+        attempt,
       });
       return result;
     } catch (err) {
       logger.error("Worker job failure", { jobId, tripId, error: err });
-      await jobRepository.updateStage(jobId, "FAILED", {
-        errorCode: err.code || "WORKER_EXECUTION_ERROR",
-        errorMessage: err.message || "Itinerary generation worker encountered an error.",
-      });
+      const permanent = err instanceof AppError && err.statusCode < 500;
+      if (permanent || attempt >= (bullJob.opts.attempts ?? 1)) {
+        await jobRepository.updateStage(jobId, "FAILED", {
+          errorCode: err instanceof AppError ? err.code : "GENERATION_FAILED",
+          errorMessage: err instanceof AppError ? err.message : "Itinerary generation failed. Try again shortly.",
+        });
+      }
+      if (permanent) throw new UnrecoverableError(err.message);
       throw err;
     }
   },
@@ -54,6 +57,8 @@ const worker = new Worker(
     lockDuration: 120_000,
   }
 );
+
+worker.on("error", (error) => logger.error("Generation worker connection error", { error }));
 
 worker.on("completed", (job) => {
   logger.info("Worker completed job", { bullJobId: job.id, jobId: job.data?.jobId });

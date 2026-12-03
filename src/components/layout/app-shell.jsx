@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
@@ -42,8 +42,9 @@ import {
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { cn, getInitials } from "@/lib/utils";
 
-function getTimeGreeting() {
-  const hour = new Date().getHours();
+function getTimeGreeting(date) {
+  if (!date) return "Namaste";
+  const hour = date.getHours();
   if (hour < 12) return "सुप्रभात · Good morning";
   if (hour < 17) return "नमस्ते · Good afternoon";
   return "शुभ संध्या · Good evening";
@@ -64,7 +65,14 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
-  const todayFormatted = new Date().toLocaleDateString("en-IN", {
+  const [today, setToday] = useState(null);
+  useEffect(() => {
+    setToday(new Date());
+    const timer = setInterval(() => setToday(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const todayFormatted = today?.toLocaleDateString("en-IN", {
     weekday: "short",
     month: "short",
     day: "numeric",
@@ -256,7 +264,7 @@ export function AppShell({ user, unreadNotifications = 0, recentNotifications = 
 
               <div className="hidden min-w-0 sm:block">
                 <p className="truncate font-editorial text-base font-bold text-foreground">
-                  {getTimeGreeting()}, {user?.name?.split(" ")[0] || "Traveller"}
+                  {getTimeGreeting(today)}, {user?.name?.split(" ")[0] || "Traveller"}
                 </p>
                 <p className="text-xs text-muted-foreground">{todayFormatted}</p>
               </div>

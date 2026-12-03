@@ -59,3 +59,9 @@ export async function deleteFromCloudinary(publicId, resourceType = "image") {
     return null;
   }
 }
+
+export function isTripDocumentAsset(publicId, userId, tripId) {
+  const folder = "tripcraft-ai/" + userId + "/documents/" + tripId + "/";
+  if (typeof publicId !== "string" || !publicId.startsWith(folder)) return false;
+  return /^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9]+)?$/.test(publicId.slice(folder.length));
+}

@@ -1,9 +1,11 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import { requireAuth } from "@/lib/authorization";
 import { apiSuccess, handleApiError, readJson } from "@/lib/api-response";
 import { collaborationService } from "@/server/services/collaboration.service";
 
 export async function PATCH(request, { params }) {
   try {
+    verifyOriginCsrf(request);
     const user = await requireAuth();
     const { tripId, memberId } = await params;
     const body = await readJson(request);
@@ -14,8 +16,9 @@ export async function PATCH(request, { params }) {
   }
 }
 
-export async function DELETE(_request, { params }) {
+export async function DELETE(request, { params }) {
   try {
+    verifyOriginCsrf(request);
     const user = await requireAuth();
     const { tripId, memberId } = await params;
     const data = await collaborationService.removeMember(tripId, memberId, user.id);

@@ -1,16 +1,31 @@
 import ical from "ical-generator";
+import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireTripAccess } from "@/lib/authorization";
 import { BadRequestError, NotFoundError } from "@/lib/errors";
 import { recordAuditLog } from "@/lib/audit";
 import { generateSecureToken, hashToken } from "@/server/security/tokens";
-import { minorToMajor } from "@/server/repositories/base";
+import { getAppOrigin } from "@/lib/app-url";
+import { lockTripWrites, minorToMajor } from "@/server/repositories/base";
+import { escapeCsvCell } from "@/lib/csv";
+import { formatMinutesToTime, parseTimeToMinutes } from "@/server/planner/time-scheduler";
 
-function escapeCsvCell(value) {
-  const raw = String(value ?? "");
-  // Prevent CSV spreadsheet formula injection (=, +, -, @, tab, CR)
-  const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
-  return `"${neutralized.replace(/"/g, '""')}"`;
+const shareOptionsSchema = z.object({
+  enabled: z.boolean().default(true),
+  rotate: z.boolean().default(false),
+  label: z.string().trim().max(80).optional(),
+  expiresInDays: z.coerce.number().int().min(1).max(365).default(30),
+});
+
+function localActivityStart(date, minutes, timezone) {
+  const wallTime = date + "T" + formatMinutesToTime(minutes) + ":00";
+  const nominal = new Date(wallTime + "Z");
+  const formatter = new Intl.DateTimeFormat("en", { timeZone: timezone, timeZoneName: "longOffset" });
+  const localOffset = (instant) => formatter.formatToParts(instant)
+    .find(({ type }) => type === "timeZoneName")?.value.slice(3) || "+00:00";
+  const first = new Date(wallTime + localOffset(nominal));
+  const second = new Date(wallTime + localOffset(first));
+  return localOffset(first) === localOffset(second) ? second : first;
 }
 
 export const shareExportService = {
@@ -34,30 +49,10 @@ export const shareExportService = {
 
   async createOrUpdateShareLink(tripId, userId, rawInput, originUrl = "") {
     await requireTripAccess(tripId, "EDITOR");
-    const enabled = rawInput?.enabled !== undefined ? Boolean(rawInput.enabled) : true;
-    const rotate = Boolean(rawInput?.rotate);
-    const label = typeof rawInput?.label === "string" ? rawInput.label.trim().slice(0, 80) : null;
-    const expiresInDays =
-      rawInput?.expiresInDays != null ? Math.min(365, Math.max(1, Number(rawInput.expiresInDays))) : 30;
+    const { enabled, rotate, label, expiresInDays } = shareOptionsSchema.parse(rawInput ?? {});
 
     if (!enabled) {
-      await prisma.$transaction([
-        prisma.trip.update({
-          where: { id: tripId },
-          data: { shareEnabled: false, shareToken: null },
-        }),
-        prisma.shareLink.updateMany({
-          where: { tripId, isRevoked: false },
-          data: { isRevoked: true },
-        }),
-      ]);
-      await recordAuditLog({
-        tripId,
-        userId,
-        action: "SHARE_LINKS_REVOKED",
-        entityType: "Trip",
-        entityId: tripId,
-      });
+      await this.revokeShareLink(tripId, userId);
       return { shareEnabled: false, shareUrl: null, shareToken: null };
     }
 
@@ -65,6 +60,7 @@ export const shareExportService = {
     const expiresAt = new Date(Date.now() + expiresInDays * 86_400_000);
 
     await prisma.$transaction(async (tx) => {
+      await lockTripWrites(tx, tripId);
       if (rotate) {
         await tx.shareLink.updateMany({
           where: { tripId, isRevoked: false },
@@ -95,8 +91,7 @@ export const shareExportService = {
       entityId: tripId,
     });
 
-    const baseUrl = originUrl || process.env.NEXT_PUBLIC_APP_URL || "";
-    const shareUrl = baseUrl ? `${baseUrl}/share/${rawToken}` : `/share/${rawToken}`;
+    const shareUrl = new URL(`/share/${rawToken}`, getAppOrigin(originUrl)).href;
 
     return {
       shareEnabled: true,
@@ -109,25 +104,24 @@ export const shareExportService = {
 
   async revokeShareLink(tripId, userId, linkId = null) {
     await requireTripAccess(tripId, "EDITOR");
-    if (linkId) {
-      const updated = await prisma.shareLink.updateMany({
-        where: { id: linkId, tripId },
+    await prisma.$transaction(async (tx) => {
+      await lockTripWrites(tx, tripId);
+      const updated = await tx.shareLink.updateMany({
+        where: { tripId, ...(linkId ? { id: linkId } : { isRevoked: false }) },
         data: { isRevoked: true },
       });
-      if (updated.count === 0) throw new NotFoundError("Share link not found.");
-      const remaining = await prisma.shareLink.count({
-        where: { tripId, isRevoked: false },
-      });
-      if (remaining === 0) {
-        await prisma.trip.update({ where: { id: tripId }, data: { shareEnabled: false } });
-      }
-      return { revoked: true };
-    }
+      if (linkId && !updated.count) throw new NotFoundError("Share link not found.");
 
-    await prisma.$transaction([
-      prisma.shareLink.updateMany({ where: { tripId, isRevoked: false }, data: { isRevoked: true } }),
-      prisma.trip.update({ where: { id: tripId }, data: { shareEnabled: false, shareToken: null } }),
-    ]);
+      const remaining = linkId ? await tx.shareLink.count({
+        where: { tripId, isRevoked: false, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+      }) : 0;
+      if (!remaining) {
+        await tx.trip.update({
+          where: { id: tripId },
+          data: { shareEnabled: false, shareToken: null },
+        });
+      }
+    });
     await recordAuditLog({
       tripId,
       userId,
@@ -216,7 +210,6 @@ export const shareExportService = {
           include: { activities: { orderBy: { sortOrder: "asc" } } },
         },
         accommodations: { orderBy: { checkInDate: "asc" } },
-        transportSegments: { orderBy: { departureTime: "asc" } },
         expenses: { orderBy: { expenseDate: "desc" } },
       },
     });
@@ -306,7 +299,7 @@ export const shareExportService = {
       return {
         contentType: "text/csv; charset=utf-8",
         filename: `tripcraft-${tripId}.csv`,
-        body: rows.join("\n"),
+        body: rows.join("\r\n"),
       };
     }
 
@@ -314,18 +307,16 @@ export const shareExportService = {
     const calendar = ical({
       name: `${trip.title} — TripCraft AI`,
       prodId: "//TripCraft AI//Itinerary//EN",
-      timezone: trip.timezone || "Asia/Kolkata",
     });
 
     for (const day of trip.days) {
-      const baseDate = day.localDate ? new Date(`${day.localDate}T00:00:00Z`) : new Date(day.date);
+      const date = day.localDate || day.date.toISOString().slice(0, 10);
+      const timezone = day.timezone || trip.timezone || "Asia/Kolkata";
       for (const act of day.activities) {
-        const start = new Date(baseDate);
-        const [sh, sm] = (act.startTime || "09:00").split(":").map(Number);
-        start.setUTCHours(Number.isFinite(sh) ? sh : 9, Number.isFinite(sm) ? sm : 0, 0, 0);
-
-        const end = new Date(start);
-        end.setMinutes(end.getMinutes() + (act.durationMinutes || 60));
+        const startMinute = parseTimeToMinutes(act.startTime);
+        if (startMinute === null) continue;
+        const start = localActivityStart(date, startMinute, timezone);
+        const end = new Date(start.getTime() + (act.durationMinutes || 60) * 60_000);
 
         calendar.createEvent({
           start,

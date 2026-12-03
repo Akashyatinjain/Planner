@@ -33,14 +33,16 @@ export function StaysWorkspace({ trip, initialStays = [], canEdit }) {
     String(Math.max(1, Math.ceil((trip.adultsCount || 2) / 2)))
   );
   const [bookingUrl, setBookingUrl] = useState("");
+  const [checkInDate, setCheckInDate] = useState(String(trip.startDate).slice(0, 10));
+  const [checkOutDate, setCheckOutDate] = useState(String(trip.endDate).slice(0, 10));
 
   async function runEstimateSearch() {
     setSearching(true);
     try {
       const qs = new URLSearchParams({
         destination: trip.destinationName,
-        checkIn: String(trip.startDate).slice(0, 10),
-        checkOut: String(trip.endDate).slice(0, 10),
+        checkIn: checkInDate,
+        checkOut: checkOutDate,
         adults: String(trip.adultsCount || 2),
         travelStyle: trip.travelStyle || "STANDARD",
         currency: trip.currency || "INR",
@@ -56,14 +58,18 @@ export function StaysWorkspace({ trip, initialStays = [], canEdit }) {
 
   async function addStay({ stayName, rate, link, confirmed = false }) {
     if (!stayName?.trim()) return;
+    if (!checkInDate || !checkOutDate || checkOutDate <= checkInDate) {
+      toast.error("Choose a check-out date after check-in.");
+      return;
+    }
     setSaving(true);
     try {
       const { data } = await apiRequest(`/api/v1/trips/${trip.id}/stays`, {
         method: "POST",
         body: JSON.stringify({
           name: stayName.trim(),
-          checkInDate: String(trip.startDate).slice(0, 10),
-          checkOutDate: String(trip.endDate).slice(0, 10),
+          checkInDate,
+          checkOutDate,
           roomsRequired: Number(roomsRequired) || 1,
           nightlyRate: Number(rate) || 0,
           bookingUrl: link?.trim() || null,
@@ -224,6 +230,16 @@ export function StaysWorkspace({ trip, initialStays = [], canEdit }) {
                   value={roomsRequired}
                   onChange={(e) => setRoomsRequired(e.target.value)}
                 />
+              </div>
+              <div className="grid gap-3 min-[420px]:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="stay-check-in">Check-in</Label>
+                  <Input id="stay-check-in" type="date" value={checkInDate} onChange={(event) => setCheckInDate(event.target.value)} required />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="stay-check-out">Check-out</Label>
+                  <Input id="stay-check-out" type="date" min={checkInDate || undefined} value={checkOutDate} onChange={(event) => setCheckOutDate(event.target.value)} required />
+                </div>
               </div>
               <div className="space-y-1 sm:col-span-3">
                 <Label htmlFor="stay-link">Booking URL (https://)</Label>

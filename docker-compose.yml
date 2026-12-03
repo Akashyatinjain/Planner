@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tripcraft_dev_password}
       POSTGRES_DB: ${POSTGRES_DB:-tripcraft}
     ports:
-      - "${POSTGRES_PORT:-5434}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5434}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -22,7 +22,7 @@ services:
     container_name: tripcraft-redis
     restart: unless-stopped
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redisdata:/data
     healthcheck:
@@ -30,6 +30,17 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  migrate:
+    build:
+      context: .
+      target: worker
+    command: ["npm", "run", "db:migrate:deploy"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-tripcraft}:${POSTGRES_PASSWORD:-tripcraft_dev_password}@postgres:5432/${POSTGRES_DB:-tripcraft}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   web:
     build:
@@ -43,13 +54,13 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgresql://${POSTGRES_USER:-tripcraft}:${POSTGRES_PASSWORD:-tripcraft_dev_password}@postgres:5432/${POSTGRES_DB:-tripcraft}?schema=public
       REDIS_URL: redis://redis:6379
-      AUTH_SECRET: ${AUTH_SECRET:-replace-this-local-docker-secret-with-32-chars}
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in the environment or .env}
       AUTH_URL: ${AUTH_URL:-http://localhost:3000}
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
       INLINE_JOB_FALLBACK: "false"
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 
@@ -63,10 +74,10 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgresql://${POSTGRES_USER:-tripcraft}:${POSTGRES_PASSWORD:-tripcraft_dev_password}@postgres:5432/${POSTGRES_DB:-tripcraft}?schema=public
       REDIS_URL: redis://redis:6379
-      AUTH_SECRET: ${AUTH_SECRET:-replace-this-local-docker-secret-with-32-chars}
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in the environment or .env}
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 

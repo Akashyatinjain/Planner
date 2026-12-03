@@ -185,18 +185,20 @@ function LoginForm() {
         </Button>
       </form>
 
-      <div className="rounded-xl border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-        <div className="flex items-center justify-between gap-2">
-          <span>Demo traveler account (seeded):</span>
-          <button
-            type="button"
-            onClick={fillDemoCredentials}
-            className="font-medium text-primary hover:underline"
-          >
-            Fill demo credentials
-          </button>
+      {process.env.NODE_ENV === "development" && (
+        <div className="rounded-xl border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+          <div className="flex items-center justify-between gap-2">
+            <span>Demo traveler account (seeded):</span>
+            <button
+              type="button"
+              onClick={fillDemoCredentials}
+              className="font-medium text-primary hover:underline"
+            >
+              Fill demo credentials
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       <p className="text-center text-sm text-muted-foreground">
         Don&apos;t have an account?{" "}

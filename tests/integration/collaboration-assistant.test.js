@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const { mockTx, mockPrisma } = vi.hoisted(() => {
   const tx = {
+    $queryRaw: vi.fn(),
     tripMember: { upsert: vi.fn() },
     tripInvitation: { update: vi.fn() },
     trip: {
@@ -192,7 +193,7 @@ describe("Integration: Collaboration, Assistant Proposals & Share/Export", () =>
     ).rejects.toThrow("modified after this proposal");
   });
 
-  it("hashes ShareLink tokens and escapes CSV formula prefixes on export", async () => {
+  it("hashes ShareLink tokens and exports safe CSV and destination-local calendar times", async () => {
     const shareRes = await shareExportService.createOrUpdateShareLink(
       "t1",
       "u1",
@@ -249,5 +250,8 @@ describe("Integration: Collaboration, Assistant Proposals & Share/Export", () =>
 
     const csv = await shareExportService.exportTrip("t1", "csv");
     expect(csv.body).toContain("\"'=cmd|' /C calc'!A0\"");
+
+    const calendar = await shareExportService.exportTrip("t1", "ics");
+    expect(calendar.body).toContain("DTSTART:20260710T043000Z");
   });
 });

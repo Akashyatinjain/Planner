@@ -1,3 +1,4 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireTripAccess } from "@/lib/authorization";
@@ -12,6 +13,7 @@ const voteSchema = z.object({
 
 export async function POST(request, { params }) {
   try {
+    verifyOriginCsrf(request);
     const { tripId } = await params;
     const { user } = await requireTripAccess(tripId, "VIEWER");
     const body = await readJson(request);

@@ -1,3 +1,4 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import { requireAuth } from "@/lib/authorization";
 import { apiSuccess, handleApiError, readJson } from "@/lib/api-response";
 import { collaborationService } from "@/server/services/collaboration.service";
@@ -15,6 +16,7 @@ export async function GET(_request, { params }) {
 
 export async function POST(request, { params }) {
   try {
+    verifyOriginCsrf(request);
     const user = await requireAuth();
     const { tripId } = await params;
     const body = await readJson(request);
@@ -27,6 +29,7 @@ export async function POST(request, { params }) {
 
 export async function PATCH(request, { params }) {
   try {
+    verifyOriginCsrf(request);
     await requireAuth();
     const { tripId } = await params;
     const body = await readJson(request);
@@ -39,6 +42,7 @@ export async function PATCH(request, { params }) {
 
 export async function DELETE(request, { params }) {
   try {
+    verifyOriginCsrf(request);
     await requireAuth();
     const { tripId } = await params;
     const { searchParams } = new URL(request.url);

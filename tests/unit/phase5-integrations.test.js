@@ -47,6 +47,32 @@ describe("Phase 5 External Integrations & Transparency", () => {
     expect(res.distancesKm[0][1]).toBeGreaterThan(0);
   });
 
+  it("uses an estimated matrix when the provider has missing legs", async () => {
+    vi.stubEnv("ROUTES_PROVIDER", "openrouteservice");
+    vi.stubEnv("OPENROUTESERVICE_API_KEY", "fixture-key");
+    const fetchMock = vi.fn(async () => Response.json({
+      distances: [[0, null], [2, 0]],
+      durations: [[0, null], [300, 0]],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const points = [
+        { latitude: 26.91, longitude: 75.78 },
+        { latitude: 26.90, longitude: 75.80 },
+      ];
+      const matrix = await routesIntegrationService.computeMatrix(points, "DRIVING");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(matrix.verificationStatus).toBe("ESTIMATED");
+      expect(matrix.distancesKm[0][1]).toBeGreaterThan(0);
+
+      await routesIntegrationService.computeMatrix(points, "TRANSIT");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("provides India rail/bus/auto planning estimates, monsoon/permit advisories, and honest disclaimers", async () => {
     const [stays, transit] = await Promise.all([
       hotelsIntegrationService.searchStays({

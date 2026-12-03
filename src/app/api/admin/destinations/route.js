@@ -1,3 +1,4 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/authorization";
@@ -29,6 +30,7 @@ const destSchema = z.object({
 
 export async function POST(request) {
   try {
+    verifyOriginCsrf(request);
     await requireAdmin();
     const body = await readJson(request);
     const data = destSchema.parse(body);
@@ -51,6 +53,7 @@ export async function POST(request) {
 
 export async function DELETE(request) {
   try {
+    verifyOriginCsrf(request);
     await requireAdmin();
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");

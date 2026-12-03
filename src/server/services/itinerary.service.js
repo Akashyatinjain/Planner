@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { MAX_ITINERARY_DAYS } from "@/lib/constants";
 import { requireTripAccess } from "@/lib/authorization";
 import { BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
 import { recordAuditLog } from "@/lib/audit";
@@ -51,7 +52,13 @@ export const itineraryService = {
   },
 
   async startGeneration(tripId, userId, { dayNumber = null, idempotencyKey = null } = {}) {
-    await requireTripAccess(tripId, "EDITOR");
+    const { trip } = await requireTripAccess(tripId, "EDITOR");
+    if (trip.durationDays > MAX_ITINERARY_DAYS) {
+      throw new BadRequestError(`The planner supports up to ${MAX_ITINERARY_DAYS} days. Shorten the trip dates before generating.`);
+    }
+    if (dayNumber !== null && (!Number.isInteger(dayNumber) || dayNumber < 1 || dayNumber > trip.durationDays)) {
+      throw new BadRequestError("Choose a day within the trip dates.");
+    }
     return enqueueItineraryGeneration({
       tripId,
       userId,
@@ -76,13 +83,10 @@ export const itineraryService = {
     });
   },
 
-  async getJob(jobId, userId) {
+  async getJob(jobId) {
     const job = await jobRepository.findById(jobId);
     if (!job) throw new NotFoundError("Generation job not found.");
     await requireTripAccess(job.tripId, "VIEWER");
-    if (job.requestedById !== userId && job.trip?.ownerId !== userId) {
-      // Membership already verified via requireTripAccess
-    }
     return job;
   },
 
@@ -116,6 +120,7 @@ export const itineraryService = {
     return enqueueItineraryGeneration({
       tripId: job.tripId,
       userId,
+      targetDayNumber: job.targetDayNumber ?? null,
       idempotencyKey,
     });
   },
@@ -577,17 +582,35 @@ export const itineraryService = {
     const parsed = activityReorderSchema.parse(rawInput);
 
     await mutateItinerary(tripId, async (tx) => {
-      if (parsed.targetDayId && parsed.activityId) {
-        await tx.activity.update({
-          where: { id: parsed.activityId, tripId },
-          data: { dayId: parsed.targetDayId, version: { increment: 1 } },
+      const targetId = parsed.targetDayId || parsed.dayId;
+      const targetDay = await tx.itineraryDay.findFirst({
+        where: { id: targetId, tripId },
+        select: { date: true, localDate: true, activities: { where: { tripId }, select: { id: true } } },
+      });
+      if (!targetDay) throw new NotFoundError("Itinerary day not found.");
+
+      const ids = new Set(targetDay.activities.map(({ id }) => id));
+      if (parsed.activityId && targetId !== parsed.dayId) {
+        const moving = await tx.activity.findFirst({
+          where: { id: parsed.activityId, tripId, dayId: parsed.dayId },
+          select: { id: true },
         });
+        if (!moving) throw new NotFoundError("Activity not found on the source day.");
+        ids.add(moving.id);
+      }
+      if (ids.size !== parsed.orderedActivityIds.length || parsed.orderedActivityIds.some((id) => !ids.delete(id))) {
+        throw new ConflictError("The activities on this day have changed. Refresh and try again.");
       }
 
-      for (let idx = 0; idx < parsed.orderedActivityIds.length; idx++) {
-        await tx.activity.updateMany({
-          where: { id: parsed.orderedActivityIds[idx], tripId },
-          data: { sortOrder: idx, version: { increment: 1 } },
+      for (const [sortOrder, id] of parsed.orderedActivityIds.entries()) {
+        await tx.activity.update({
+          where: { id, tripId },
+          data: {
+            dayId: targetId,
+            localDate: targetDay.localDate || targetDay.date.toISOString().slice(0, 10),
+            sortOrder,
+            version: { increment: 1 },
+          },
         });
       }
     });

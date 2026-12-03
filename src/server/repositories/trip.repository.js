@@ -1,13 +1,14 @@
 import { prisma } from "@/lib/db";
-import { ConflictError } from "@/lib/errors";
-import { majorToMinor, normalizeBigInt, normalizeDecimal } from "./base";
+import { BadRequestError, ConflictError } from "@/lib/errors";
+import { lockTripWrites, majorToMinor, normalizeBigInt, normalizeDecimal } from "./base";
 
 export function mapTripSummaryDto(trip) {
   if (!trip) return null;
   const budgetMinor = normalizeBigInt(trip.totalBudgetMinor) || majorToMinor(trip.totalBudget);
   const estMinor = normalizeBigInt(trip.estimatedTotalMinor) || majorToMinor(trip.estimatedTotalCost);
+  const { creationKey, shareToken, ...summary } = trip;
   return {
-    ...trip,
+    ...summary,
     totalBudget: trip.totalBudget != null ? normalizeDecimal(trip.totalBudget) : budgetMinor / 100,
     totalBudgetMinor: budgetMinor,
     estimatedTotalCost:
@@ -24,7 +25,38 @@ export function mapTripSummaryDto(trip) {
   };
 }
 
+function reservationValues(reservation) {
+  return {
+    entityType: reservation.entityType,
+    title: reservation.title,
+    provider: reservation.provider || null,
+    confirmationCode: reservation.confirmationCode || null,
+    referenceUrl: reservation.referenceUrl || null,
+    detailsJson: reservation.notes ? { notes: reservation.notes } : undefined,
+  };
+}
+
+function tripDestinationRows(trip, destinations) {
+  return destinations.map((place, orderIndex) => ({
+    tripId: trip.id,
+    placeReferenceId: place.placeReferenceId ?? null,
+    name: place.name,
+    city: place.city ?? null,
+    country: place.country ?? null,
+    latitude: place.latitude ?? null,
+    longitude: place.longitude ?? null,
+    timezone: place.timezone ?? trip.timezone,
+    orderIndex,
+    isPrimary: orderIndex === 0,
+  }));
+}
+
 export const tripRepository = {
+  async findByCreationKey(ownerId, creationKey) {
+    const trip = await prisma.trip.findUnique({ where: { creationKey, ownerId } });
+    return mapTripSummaryDto(trip);
+  },
+
   async findByIdWithMembers(tripId) {
     const trip = await prisma.trip.findUnique({
       where: { id: tripId },
@@ -61,21 +93,23 @@ export const tripRepository = {
         : { status: { not: "ARCHIVED" } }),
       ...(search
         ? {
-            OR: [
-              { title: { contains: search, mode: "insensitive" } },
-              { destinationName: { contains: search, mode: "insensitive" } },
-              { originName: { contains: search, mode: "insensitive" } },
-            ],
+            AND: [{
+              OR: [
+                { title: { contains: search, mode: "insensitive" } },
+                { destinationName: { contains: search, mode: "insensitive" } },
+                { originName: { contains: search, mode: "insensitive" } },
+              ],
+            }],
           }
         : {}),
     };
 
-    const orderBy =
-      sort === "updatedAt"
-        ? { updatedAt: "desc" }
-        : sort === "createdAt"
-          ? { createdAt: "desc" }
-          : { startDate: "asc" };
+    const sortFields = {
+      updatedAt: { updatedAt: "desc" },
+      createdAt: { createdAt: "desc" },
+      totalBudget: { totalBudget: "desc" },
+    };
+    const orderBy = [sortFields[sort] ?? { startDate: "asc" }, { id: "asc" }];
 
     const safePage = Math.max(1, Number(page) || 1);
     const safeLimit = Math.min(50, Math.max(1, Number(limit) || 20));
@@ -92,22 +126,31 @@ export const tripRepository = {
           owner: { select: { id: true, name: true, image: true } },
           members: {
             take: 5,
-            include: { user: { select: { id: true, name: true, image: true } } },
+            orderBy: { joinedAt: "asc" },
+            select: { id: true, userId: true, role: true, user: { select: { id: true, name: true, image: true } } },
           },
           _count: { select: { days: true, activities: true, expenses: true } },
         },
       }),
     ]);
 
+    const memberships = items.length ? await prisma.tripMember.findMany({
+      where: { userId, tripId: { in: items.map(({ id }) => id) } },
+      select: { tripId: true, role: true },
+    }) : [];
+    const roles = new Map(memberships.map(({ tripId, role }) => [tripId, role]));
     return {
-      items: items.map(mapTripSummaryDto),
+      items: items.map((trip) => ({
+        ...mapTripSummaryDto(trip),
+        currentUserRole: trip.ownerId === userId ? "OWNER" : roles.get(trip.id) || "VIEWER",
+      })),
       total,
       page: safePage,
       limit: safeLimit,
     };
   },
 
-  async createWithDefaults({ data, destinations = [], budgetCategories = [] }) {
+  async createWithDefaults({ data, destinations = [], budgetCategories = [], reservations = [] }) {
     const totalBudgetMinor = BigInt(majorToMinor(data.totalBudget));
     return prisma.$transaction(async (tx) => {
       const trip = await tx.trip.create({
@@ -141,19 +184,12 @@ export const tripRepository = {
       });
 
       if (destinations.length > 0) {
-        await tx.tripDestination.createMany({
-          data: destinations.map((d, idx) => ({
-            tripId: trip.id,
-            placeReferenceId: d.placeReferenceId ?? null,
-            name: d.name,
-            city: d.city ?? null,
-            country: d.country ?? null,
-            latitude: d.latitude ?? null,
-            longitude: d.longitude ?? null,
-            timezone: d.timezone ?? trip.timezone,
-            orderIndex: idx,
-            isPrimary: idx === 0,
-          })),
+        await tx.tripDestination.createMany({ data: tripDestinationRows(trip, destinations) });
+      }
+
+      if (reservations.length > 0) {
+        await tx.reservationReference.createMany({
+          data: reservations.map((reservation) => ({ tripId: trip.id, ...reservationValues(reservation) })),
         });
       }
 
@@ -181,46 +217,106 @@ export const tripRepository = {
     });
   },
 
-  async updateOptimistic(tripId, expectedVersion, patchData) {
+  async updateOptimistic(tripId, expectedVersion, patchData, { reservations, budgetCategories } = {}) {
     return prisma.$transaction(async (tx) => {
-      if (expectedVersion !== undefined && expectedVersion !== null) {
-        const res = await tx.trip.updateMany({
-          where: { id: tripId, version: Number(expectedVersion) },
-          data: {
-            ...patchData,
-            ...(patchData.totalBudget !== undefined
-              ? { totalBudgetMinor: BigInt(majorToMinor(patchData.totalBudget)) }
-              : {}),
-            version: { increment: 1 },
-          },
-        });
-        if (res.count === 0) {
-          throw new ConflictError("Trip was modified by another collaborator. Refresh and retry.");
+      await lockTripWrites(tx, tripId);
+      const previous = await tx.trip.findUnique({ where: { id: tripId } });
+      if (!previous || (expectedVersion != null && previous.version !== expectedVersion)) {
+        throw new ConflictError("Trip was modified by another collaborator. Refresh and retry.");
+      }
+
+      if (patchData.currency && patchData.currency !== previous.currency) {
+        const [expenses, settlements] = await Promise.all([
+          tx.expense.count({ where: { tripId } }),
+          tx.settlement.count({ where: { tripId } }),
+        ]);
+        if (expenses || settlements) {
+          throw new BadRequestError("Trip currency is locked once expenses or settlements are recorded.");
         }
-      } else {
-        await tx.trip.update({
-          where: { id: tripId },
-          data: {
-            ...patchData,
-            ...(patchData.totalBudget !== undefined
-              ? { totalBudgetMinor: BigInt(majorToMinor(patchData.totalBudget)) }
-              : {}),
-            version: { increment: 1 },
-          },
-        });
       }
 
-      if (patchData.totalBudget !== undefined) {
-        const plannedMinor = BigInt(majorToMinor(patchData.totalBudget));
-        await tx.budget.updateMany({
+      const nextPatch = {
+        ...patchData,
+        ...(patchData.totalBudget !== undefined
+          ? { totalBudgetMinor: BigInt(majorToMinor(patchData.totalBudget)) }
+          : {}),
+        ...(patchData.destinationName && patchData.destinationName !== previous.destinationName
+          ? { destinationId: null }
+          : {}),
+      };
+      const updated = await tx.trip.update({
+        where: { id: tripId },
+        data: { ...nextPatch, version: { increment: 1 } },
+      });
+
+      const budgetFields = ["totalBudget", "currency", "isPerPersonBudget", "includesTransport", "includesAccommodation", "allocationPrefs"];
+      if (budgetFields.some((field) => field in nextPatch) || budgetCategories?.length) {
+        const budgetData = {
+          plannedMinor: BigInt(majorToMinor(updated.totalBudget)),
+          currency: updated.currency,
+          isPerPerson: updated.isPerPersonBudget,
+          includesTransport: updated.includesTransport,
+          includesAccommodation: updated.includesAccommodation,
+          allocationPrefs: updated.allocationPrefs,
+        };
+        const budget = await tx.budget.upsert({
           where: { tripId },
-          data: { plannedMinor, version: { increment: 1 } },
+          update: { ...budgetData, version: { increment: 1 } },
+          create: { tripId, ...budgetData },
         });
+        for (const category of budgetCategories || []) {
+          const amounts = {
+            allocatedAmount: category.allocatedAmount,
+            allocatedMinor: BigInt(majorToMinor(category.allocatedAmount)),
+          };
+          await tx.budgetCategory.upsert({
+            where: { tripId_category: { tripId, category: category.category } },
+            update: { budgetId: budget.id, ...amounts },
+            create: { tripId, budgetId: budget.id, category: category.category, ...amounts },
+          });
+        }
       }
 
-      const updated = await tx.trip.findUnique({ where: { id: tripId } });
+      const destinationFields = ["destinationName", "destinationCity", "destinationCountry", "destinationLat", "destinationLng", "timezone", "additionalDestinations"];
+      if (destinationFields.some((field) =>
+        JSON.stringify(updated[field]) !== JSON.stringify(previous[field])
+      )) {
+        const primary = {
+          name: updated.destinationName,
+          city: updated.destinationCity,
+          country: updated.destinationCountry,
+          latitude: updated.destinationLat,
+          longitude: updated.destinationLng,
+        };
+        const stops = Array.isArray(updated.additionalDestinations)
+          ? updated.additionalDestinations.map((stop) => typeof stop === "string" ? { name: stop } : stop)
+            .filter((stop) => typeof stop?.name === "string" && stop.name.trim())
+          : [];
+        await tx.tripDestination.deleteMany({ where: { tripId } });
+        await tx.tripDestination.createMany({ data: tripDestinationRows(updated, [primary, ...stops]) });
+      }
+
+      if (reservations) {
+        const retainedIds = reservations.flatMap((reservation) => reservation.id ? [reservation.id] : []);
+        await tx.reservationReference.deleteMany({
+          where: { tripId, entityId: null, id: { notIn: retainedIds } },
+        });
+        for (const reservation of reservations) {
+          const values = reservationValues(reservation);
+          if (reservation.id) {
+            const result = await tx.reservationReference.updateMany({
+              where: { id: reservation.id, tripId },
+              data: values,
+            });
+            if (!result.count) throw new ConflictError("A reservation changed. Reload the trip and try again.");
+          } else {
+            await tx.reservationReference.create({ data: { tripId, ...values } });
+          }
+        }
+      }
+
       return mapTripSummaryDto(updated);
-    });
+    }, { maxWait: 5000, timeout: 15000 });
   },
 
   async archiveTrip(tripId) {

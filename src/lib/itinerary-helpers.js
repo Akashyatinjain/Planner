@@ -72,12 +72,10 @@ export async function recalculateTripCosts(tripId, db = prisma) {
     },
   });
 
-  await db.budget
-    .updateMany({
-      where: { tripId },
-      data: { estimatedMinor: tripTotalMinor, hasUnknownCosts: summary?.hasUnknownCosts || false },
-    })
-    .catch(() => {});
+  await db.budget.updateMany({
+    where: { tripId },
+    data: { estimatedMinor: tripTotalMinor, hasUnknownCosts: summary?.hasUnknownCosts || false },
+  });
 
   return tripTotal;
 }

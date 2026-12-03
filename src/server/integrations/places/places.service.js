@@ -30,6 +30,7 @@ const FALLBACK_CITIES = [
 
 function getActiveAdapter() {
   const pref = process.env.PLACES_PROVIDER || "auto";
+  if (pref === "fixture") return null;
   if (pref === "google" && googlePlacesAdapter.isConfigured()) return googlePlacesAdapter;
   if (pref === "geoapify" && geoapifyPlacesAdapter.isConfigured()) return geoapifyPlacesAdapter;
   if (googlePlacesAdapter.isConfigured()) return googlePlacesAdapter;

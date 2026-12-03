@@ -476,6 +476,7 @@ model Trip {
   placesToAvoid         String[]   @default([])
   maxDailyTravelMinutes Int?
   preferredWakeTime     String?
+  preferredEndTime      String?
   additionalInstructions String?   @db.Text
 
   status                TripStatus @default(PLANNING)
@@ -492,6 +493,7 @@ model Trip {
 
   ownerId               String
   destinationId         String?
+  creationKey           String?    @unique
 
   createdAt             DateTime   @default(now())
   updatedAt             DateTime   @updatedAt
@@ -1102,6 +1104,7 @@ model GenerationJob {
   requestedById  String
   bullJobId      String?
   idempotencyKey String?             @unique
+  targetDayNumber Int?
   status         GenerationJobStatus @default(QUEUED)
   progressPct    Int                 @default(0)
   currentStage   String              @default("QUEUED")

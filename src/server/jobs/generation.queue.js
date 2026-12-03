@@ -1,60 +1,56 @@
 import { Queue } from "bullmq";
 import IORedis from "ioredis";
-import { ConflictError } from "@/lib/errors";
+import { after } from "next/server";
+import { BadRequestError, ServiceUnavailableError, AppError } from "@/lib/errors";
+import { hashToken } from "@/server/security/tokens";
 import { logger } from "@/server/monitoring/logger";
 import { jobRepository } from "@/server/repositories/job.repository";
 import { runItineraryGeneration } from "@/server/planner/orchestrator";
 
 export const ITINERARY_QUEUE_NAME = "itinerary-generation";
 
-let queueInstance = null;
+let queuePromise;
 
-function createBullConnection() {
-  if (!process.env.REDIS_URL) return null;
-  return new IORedis(process.env.REDIS_URL, {
-    maxRetriesPerRequest: null,
+async function connectItineraryQueue() {
+  const connection = new IORedis(process.env.REDIS_URL, {
+    maxRetriesPerRequest: 1,
     enableReadyCheck: false,
     lazyConnect: true,
-    retryStrategy(times) {
-      if (times > 2) return null;
-      return Math.min(times * 250, 1000);
-    },
+    connectTimeout: 5000,
+    commandTimeout: 5000,
+    retryStrategy: (attempt) => attempt === 1 ? 250 : null,
   });
-}
-
-async function getItineraryQueue() {
-  if (!process.env.REDIS_URL) return null;
-  if (queueInstance) return queueInstance;
-
+  connection.on("error", () => {});
   try {
-    const connection = createBullConnection();
-    if (!connection) return null;
     await connection.connect();
     await connection.ping();
-    queueInstance = new Queue(ITINERARY_QUEUE_NAME, {
+    const queue = new Queue(ITINERARY_QUEUE_NAME, {
       connection,
       defaultJobOptions: {
         attempts: 3,
-        backoff: {
-          type: "exponential",
-          delay: 3000,
-        },
+        backoff: { type: "exponential", delay: 3000 },
         removeOnComplete: 100,
         removeOnFail: 200,
       },
     });
-    return queueInstance;
-  } catch (err) {
-    logger.warn("Redis/BullMQ unavailable; background inline fallback active in dev", {
-      error: err.message,
-    });
+    queue.on("error", () => {});
+    connection.once("end", () => { queuePromise = null; });
+    return queue;
+  } catch {
+    connection.disconnect();
+    logger.warn("Generation queue could not connect to Redis");
     return null;
   }
 }
 
-/**
- * Enqueue durable itinerary generation job cleanly (`202 Accepted` controller contract).
- */
+async function getItineraryQueue() {
+  if (!process.env.REDIS_URL) return null;
+  queuePromise ??= connectItineraryQueue();
+  const queue = await queuePromise;
+  if (!queue) queuePromise = null;
+  return queue;
+}
+
 export async function enqueueItineraryGeneration({
   tripId,
   userId,
@@ -62,79 +58,66 @@ export async function enqueueItineraryGeneration({
   proposalId = null,
   idempotencyKey = null,
 }) {
-  if (idempotencyKey) {
-    const existingIdem = await jobRepository.findByIdempotencyKey(idempotencyKey);
-    if (existingIdem) {
-      return { job: existingIdem, deduplicated: true, mode: existingIdem.bullJobId ? "bullmq" : "inline" };
-    }
-  }
-
-  const active = await jobRepository.findInFlightForTrip(tripId);
-  if (active) {
-    throw new ConflictError("An itinerary generation job is already running for this trip.", [
-      { activeJobId: active.id, status: active.status },
-    ]);
-  }
-
-  const job = await jobRepository.createJob({
+  if (idempotencyKey?.length > 200) throw new BadRequestError("The idempotency key is too long.");
+  const requestKey = idempotencyKey
+    ? hashToken(JSON.stringify([tripId, userId, targetDayNumber, proposalId, idempotencyKey]))
+    : null;
+  const { job, deduplicated } = await jobRepository.reserveJob({
     tripId,
     requestedById: userId,
-    idempotencyKey,
+    targetDayNumber,
+    requestKey,
+    legacyKey: idempotencyKey,
   });
-
-  const queue = await getItineraryQueue();
-  if (queue) {
-    const bullJob = await queue.add(
-      targetDayNumber ? "regenerate-day" : "generate-full",
-      {
-        jobId: job.id,
-        tripId,
-        userId,
-        targetDayNumber,
-        proposalId,
-      },
-      {
-        jobId: `trip-${tripId}-${job.id}`,
-      }
-    );
-    const updated = await jobRepository.attachBullJobId(job.id, bullJob.id);
-    return { job: updated, deduplicated: false, mode: "bullmq" };
+  if (deduplicated) {
+    return { job, deduplicated, mode: job.bullJobId ? "bullmq" : "inline" };
   }
 
-  // Fallback for local dev/serverless environments lacking live Redis/worker daemon:
-  // Only execute synchronously/detached if INLINE_JOB_FALLBACK !== "false".
+  const params = { jobId: job.id, tripId, userId, targetDayNumber, proposalId };
+  const queue = await getItineraryQueue();
+  if (queue) {
+    let bullJob;
+    try {
+      bullJob = await queue.add(targetDayNumber ? "regenerate-day" : "generate-full", params, {
+        jobId: `trip-${tripId}-${job.id}`,
+      });
+    } catch (error) {
+      logger.error("Could not enqueue itinerary job", { jobId: job.id, error });
+      await jobRepository.updateStage(job.id, "FAILED", {
+        errorCode: "QUEUE_UNAVAILABLE",
+        errorMessage: "Background job queue is temporarily unavailable.",
+      }, ["QUEUED"]);
+      throw new ServiceUnavailableError("Background job queue is temporarily unavailable.");
+    }
+
+    const queuedJob = await jobRepository.attachBullJobId(job.id, bullJob.id).catch((error) => {
+      logger.warn("Could not record queue reference", { jobId: job.id, error });
+      return job;
+    });
+    return { job: queuedJob, deduplicated: false, mode: "bullmq" };
+  }
+
   if (process.env.INLINE_JOB_FALLBACK === "false") {
     await jobRepository.updateStage(job.id, "FAILED", {
       errorCode: "QUEUE_UNAVAILABLE",
-      errorMessage: "Background job queue unavailable.",
-    });
-    throw new Error("BullMQ queue unavailable and inline fallback disabled.");
+      errorMessage: "Background job queue is temporarily unavailable.",
+    }, ["QUEUED"]);
+    throw new ServiceUnavailableError("Background job queue is temporarily unavailable.");
   }
 
-  // Trigger non-blocking execution on local Node runtime so caller receives 202 immediately
-  setImmediate(async () => {
+  const run = async () => {
     try {
-      await runItineraryGeneration({
-        tripId,
-        userId,
-        jobId: job.id,
-        targetDayNumber,
-        proposalId,
-      });
-    } catch (err) {
-      logger.error("Detached itinerary generation failed", {
-        jobId: job.id,
-        tripId,
-        error: err,
-      });
-      await jobRepository
-        .updateStage(job.id, "FAILED", {
-          errorCode: err.code || "GENERATION_FAILED",
-          errorMessage: err.message || "Itinerary generation failed.",
-        })
-        .catch(() => {});
+      await runItineraryGeneration(params);
+    } catch (error) {
+      logger.error("Inline itinerary generation failed", { jobId: job.id, tripId, error });
+      await jobRepository.updateStage(job.id, "FAILED", {
+        errorCode: error instanceof AppError ? error.code : "GENERATION_FAILED",
+        errorMessage: error instanceof AppError ? error.message : "Itinerary generation failed. Try again shortly.",
+      }).catch(() => {});
     }
-  });
+  };
+  if (process.env.VERCEL === "1") after(run);
+  else setImmediate(run);
 
   return { job, deduplicated: false, mode: "local-detached" };
 }

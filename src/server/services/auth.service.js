@@ -4,7 +4,7 @@ import { BadRequestError, ConflictError, NotFoundError, ServiceUnavailableError 
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { recordAuditLog } from "@/lib/audit";
 import { getAuthCallbackPath } from "@/lib/auth-callback";
-import { sendPasswordResetEmail, sendVerificationEmail } from "@/lib/email";
+import { isEmailConfigured, sendPasswordResetEmail, sendVerificationEmail } from "@/lib/email";
 import { generateSecureToken, hashToken } from "@/server/security/tokens";
 import {
   forgotPasswordSchema,
@@ -110,20 +110,21 @@ export const authService = {
       throw new BadRequestError("Verification link has expired. Request a new verification email.");
     }
 
-    const user = await prisma.user.findUnique({ where: { email: record.identifier } });
-    if (!user || user.deletedAt) {
-      throw new NotFoundError("Account associated with this verification link was not found.");
-    }
-
-    await prisma.$transaction([
-      prisma.user.update({
-        where: { id: user.id },
-        data: { emailVerified: new Date() },
-      }),
-      prisma.verificationToken.delete({
-        where: { token: record.token },
-      }),
-    ]);
+    const user = await prisma.$transaction(async (tx) => {
+      const claim = await tx.verificationToken.deleteMany({
+        where: { identifier: record.identifier, token: record.token, expires: { gt: new Date() } },
+      });
+      if (!claim.count) throw new BadRequestError("Verification token is invalid or has already been used.");
+      const account = await tx.user.findUnique({
+        where: { email: record.identifier },
+        select: { id: true, email: true, deletedAt: true, isDisabled: true },
+      });
+      if (!account || account.deletedAt || account.isDisabled) {
+        throw new NotFoundError("Account associated with this verification link was not found.");
+      }
+      await tx.user.update({ where: { id: account.id }, data: { emailVerified: new Date() } });
+      return account;
+    });
 
     await recordAuditLog({
       userId: user.id,
@@ -137,7 +138,7 @@ export const authService = {
 
   async resendVerification(rawInput) {
     const input = resendVerificationSchema.parse(rawInput);
-    if (process.env.NODE_ENV === "production" && !process.env.RESEND_API_KEY) {
+    if (process.env.NODE_ENV === "production" && !isEmailConfigured()) {
       throw new ServiceUnavailableError("Verification email is temporarily unavailable.");
     }
 
@@ -165,7 +166,7 @@ export const authService = {
 
   async requestPasswordReset(rawInput) {
     const input = forgotPasswordSchema.parse(rawInput);
-    if (process.env.NODE_ENV === "production" && !process.env.RESEND_API_KEY) {
+    if (process.env.NODE_ENV === "production" && !isEmailConfigured()) {
       throw new ServiceUnavailableError("Password reset email is temporarily unavailable.");
     }
     const email = input.email.toLowerCase();
@@ -231,19 +232,24 @@ export const authService = {
 
     const passwordHash = await bcrypt.hash(input.password, 12);
 
-    await prisma.$transaction([
-      prisma.user.update({
-        where: { id: user.id },
-        data: {
-          passwordHash,
-          sessionVersion: { increment: 1 },
-        },
-      }),
-      prisma.passwordResetToken.update({
-        where: { id: record.id },
-        data: { usedAt: new Date() },
-      }),
-    ]);
+    await prisma.$transaction(async (tx) => {
+      const updated = await tx.user.updateMany({
+        where: { id: user.id, sessionVersion: user.sessionVersion, isDisabled: false, deletedAt: null },
+        data: { passwordHash, sessionVersion: { increment: 1 } },
+      });
+      if (!updated.count) throw new BadRequestError("Request a fresh password reset link.");
+
+      const usedAt = new Date();
+      const claimed = await tx.passwordResetToken.updateMany({
+        where: { id: record.id, usedAt: null, expiresAt: { gt: usedAt } },
+        data: { usedAt },
+      });
+      if (!claimed.count) throw new BadRequestError("Password reset link is invalid, used, or expired.");
+      await tx.passwordResetToken.updateMany({
+        where: { email: record.email, usedAt: null },
+        data: { usedAt },
+      });
+    });
 
     await recordAuditLog({
       userId: user.id,

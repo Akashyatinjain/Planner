@@ -10,7 +10,7 @@ import {
 import { recordAuditLog } from "@/lib/audit";
 import { publishTripEvent } from "@/lib/realtime";
 import { budgetRepository } from "@/server/repositories/budget.repository";
-import { majorToMinor, normalizeDecimal } from "@/server/repositories/base";
+import { lockTripWrites, majorToMinor, normalizeBigInt, normalizeDecimal } from "@/server/repositories/base";
 import {
   budgetUpdateSchema,
   expenseCreateSchema,
@@ -18,21 +18,47 @@ import {
   settlementCreateSchema,
 } from "@/schemas/finance.schema";
 
-async function syncActualBudgetMinorTx(tx, tripId) {
+async function syncActualBudgetMinorTx(tx, trip) {
   const agg = await tx.expense.aggregate({
-    where: { tripId },
+    where: { tripId: trip.id },
     _sum: { convertedAmount: true },
   });
-  const actualMajor = normalizeDecimal(agg._sum.convertedAmount || 0);
-  try {
-    await tx.budget.updateMany({
-      where: { tripId },
-      data: { actualMinor: BigInt(majorToMinor(actualMajor)) },
-    });
-  } catch {
-    // Non-fatal mirror sync
-  }
-  return actualMajor;
+  const actualMinor = BigInt(majorToMinor(agg._sum.convertedAmount || 0));
+  await tx.budget.upsert({
+    where: { tripId: trip.id },
+    update: { actualMinor },
+    create: {
+      tripId: trip.id,
+      currency: trip.currency,
+      plannedMinor: BigInt(majorToMinor(trip.totalBudget || 0)),
+      actualMinor,
+    },
+  });
+}
+
+function serializeExpense(expense) {
+  return {
+    ...expense,
+    amount: normalizeDecimal(expense.amount),
+    amountMinor: normalizeBigInt(expense.amountMinor) || majorToMinor(expense.amount),
+    convertedAmount: normalizeDecimal(expense.convertedAmount),
+    convertedAmountMinor: normalizeBigInt(expense.convertedAmountMinor) || majorToMinor(expense.convertedAmount),
+    exchangeRate: Number(expense.exchangeRate),
+    splits: expense.splits.map((split) => ({
+      ...split,
+      owedAmount: normalizeDecimal(split.owedAmount),
+      owedAmountMinor: normalizeBigInt(split.owedAmountMinor) || majorToMinor(split.owedAmount),
+      shareValue: Number(split.shareValue),
+    })),
+  };
+}
+
+function serializeSettlement(settlement) {
+  return {
+    ...settlement,
+    amount: normalizeDecimal(settlement.amount),
+    settledAmountMinor: normalizeBigInt(settlement.settledAmountMinor) || majorToMinor(settlement.amount),
+  };
 }
 
 export const financeService = {
@@ -128,6 +154,7 @@ export const financeService = {
     }
 
     const expense = await prisma.$transaction(async (tx) => {
+      await lockTripWrites(tx, tripId);
       const created = await tx.expense.create({
         data: {
           tripId,
@@ -165,7 +192,7 @@ export const financeService = {
         },
       });
 
-      await syncActualBudgetMinorTx(tx, tripId);
+      await syncActualBudgetMinorTx(tx, trip);
       return created;
     });
 
@@ -179,20 +206,7 @@ export const financeService = {
     });
     await publishTripEvent(tripId, "expenses.updated", { actorId: userId });
 
-    return {
-      ...expense,
-      amount: normalizeDecimal(expense.amount),
-      amountMinor: majorToMinor(expense.amount),
-      convertedAmount: normalizeDecimal(expense.convertedAmount),
-      convertedAmountMinor: majorToMinor(expense.convertedAmount),
-      exchangeRate: Number(expense.exchangeRate),
-      splits: expense.splits.map((s) => ({
-        ...s,
-        owedAmount: normalizeDecimal(s.owedAmount),
-        owedAmountMinor: majorToMinor(s.owedAmount),
-        shareValue: Number(s.shareValue),
-      })),
-    };
+    return serializeExpense(expense);
   },
 
   async updateExpense(tripId, expenseId, userId, rawInput) {
@@ -206,10 +220,17 @@ export const financeService = {
     if (!existing) throw new NotFoundError("Expense not found.");
 
     const currency = patch.currency || existing.currency;
-    const exchangeRate =
-      currency === trip.currency ? 1 : patch.exchangeRate ?? Number(existing.exchangeRate);
+    const exchangeRate = currency === trip.currency
+      ? 1
+      : patch.exchangeRate ?? (currency === existing.currency && existing.baseCurrency === trip.currency
+        ? Number(existing.exchangeRate)
+        : undefined);
+    if (exchangeRate === undefined) throw new BadRequestError("Enter an exchange rate for this foreign currency.");
     const amount = patch.amount !== undefined ? roundMoney(patch.amount) : Number(existing.amount);
     const convertedAmount = roundMoney(mulMoney(amount, exchangeRate));
+    if (convertedAmount < 0.01 || convertedAmount > 9_999_999_999.99) {
+      throw new BadRequestError("Converted amount is outside the supported range.");
+    }
     const isShared = patch.isShared !== undefined ? patch.isShared : existing.isShared;
     const paidById = patch.paidById || existing.paidById;
     const splitMethod = patch.splitMethod || existing.splitMethod;
@@ -218,6 +239,9 @@ export const financeService = {
       patch.participants ||
       existing.splits.map((s) => ({ userId: s.userId, value: Number(s.shareValue) }));
     const participantIds = isShared ? participants.map((p) => p.userId) : [];
+    if (new Set(participantIds).size !== participantIds.length) {
+      throw new BadRequestError("Each expense participant can only be included once.");
+    }
     await requireTripParticipants(trip, [paidById, ...participantIds]);
 
     let computedSplits;
@@ -234,9 +258,10 @@ export const financeService = {
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      await lockTripWrites(tx, tripId);
       await tx.expenseSplit.deleteMany({ where: { expenseId } });
       const exp = await tx.expense.update({
-        where: { id: expenseId },
+        where: { id: expenseId, tripId, updatedAt: existing.updatedAt },
         data: {
           ...(patch.title !== undefined ? { title: patch.title } : {}),
           ...(patch.description !== undefined ? { description: patch.description } : {}),
@@ -251,6 +276,7 @@ export const financeService = {
           convertedAmount,
           convertedAmountMinor: BigInt(majorToMinor(convertedAmount)),
           exchangeRate,
+          baseCurrency: trip.currency,
           paidById,
           splitMethod,
           isShared,
@@ -270,7 +296,7 @@ export const financeService = {
           },
         },
       });
-      await syncActualBudgetMinorTx(tx, tripId);
+      await syncActualBudgetMinorTx(tx, trip);
       return exp;
     });
 
@@ -284,27 +310,18 @@ export const financeService = {
     });
     await publishTripEvent(tripId, "expenses.updated", { actorId: userId });
 
-    return {
-      ...updated,
-      amount: normalizeDecimal(updated.amount),
-      convertedAmount: normalizeDecimal(updated.convertedAmount),
-      exchangeRate: Number(updated.exchangeRate),
-      splits: updated.splits.map((s) => ({
-        ...s,
-        owedAmount: normalizeDecimal(s.owedAmount),
-        shareValue: Number(s.shareValue),
-      })),
-    };
+    return serializeExpense(updated);
   },
 
   async deleteExpense(tripId, expenseId, userId) {
-    await requireTripAccess(tripId, "EDITOR");
+    const { trip } = await requireTripAccess(tripId, "EDITOR");
     const existing = await prisma.expense.findFirst({ where: { id: expenseId, tripId } });
     if (!existing) throw new NotFoundError("Expense not found.");
 
     await prisma.$transaction(async (tx) => {
+      await lockTripWrites(tx, tripId);
       await tx.expense.delete({ where: { id: expenseId } });
-      await syncActualBudgetMinorTx(tx, tripId);
+      await syncActualBudgetMinorTx(tx, trip);
     });
 
     await recordAuditLog({
@@ -355,6 +372,7 @@ export const financeService = {
     await requireTripParticipants(trip, [input.fromUserId, input.toUserId]);
 
     const amount = roundMoney(input.amount);
+    const confirmed = input.confirmImmediately && (trip.ownerId === userId || input.toUserId === userId);
     const created = await prisma.settlement.create({
       data: {
         tripId,
@@ -364,6 +382,7 @@ export const financeService = {
         settledAmountMinor: BigInt(majorToMinor(amount)),
         currency: trip.currency,
         notes: input.notes || null,
+        ...(confirmed ? { status: "CONFIRMED", confirmedById: userId, settledAt: new Date() } : {}),
       },
       include: {
         fromUser: { select: { id: true, name: true, image: true } },
@@ -381,7 +400,7 @@ export const financeService = {
     });
     await publishTripEvent(tripId, "expenses.updated", { actorId: userId });
 
-    return { ...created, amount: normalizeDecimal(created.amount) };
+    return serializeSettlement(created);
   },
 
   async confirmSettlement(tripId, settlementId, userId) {
@@ -393,7 +412,7 @@ export const financeService = {
       throw new AuthorizationError("Only the recipient or trip owner can confirm settlement.");
     }
     if (existing.status === "CONFIRMED") {
-      return { ...existing, amount: normalizeDecimal(existing.amount) };
+      return serializeSettlement(existing);
     }
 
     const res = await prisma.settlement.updateMany({
@@ -414,7 +433,7 @@ export const financeService = {
     });
     await publishTripEvent(tripId, "expenses.updated", { actorId: userId });
 
-    return { ...updated, amount: normalizeDecimal(updated.amount) };
+    return serializeSettlement(updated);
   },
 
   async deleteSettlement(tripId, settlementId, userId) {

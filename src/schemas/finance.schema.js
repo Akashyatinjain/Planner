@@ -55,5 +55,6 @@ export const settlementCreateSchema = z.object({
   fromUserId: z.string().min(1),
   toUserId: z.string().min(1),
   amount: z.coerce.number().finite().min(0.01).max(9_999_999_999.99),
+  confirmImmediately: z.boolean().optional().default(false),
   notes: z.string().max(400).nullable().optional(),
 });

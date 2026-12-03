@@ -1,3 +1,4 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/authorization";
@@ -35,6 +36,7 @@ export async function GET() {
 
 export async function POST(request) {
   try {
+    verifyOriginCsrf(request);
     const user = await requireAuth();
     const body = await readJson(request);
     const { destinationId, category, notes } = wishlistSchema.parse(body);
@@ -75,6 +77,7 @@ export async function POST(request) {
 
 export async function DELETE(request) {
   try {
+    verifyOriginCsrf(request);
     const user = await requireAuth();
     const { searchParams } = new URL(request.url);
     const destinationId = searchParams.get("destinationId");

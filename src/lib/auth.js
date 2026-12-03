@@ -5,7 +5,9 @@ import bcrypt from "bcryptjs";
 import { cache } from "react";
 import { prisma } from "./db";
 import { authConfig } from "./auth.config";
-import { checkRateLimit } from "./rate-limit";
+import { checkRateLimit, getClientIp } from "./rate-limit";
+import { hashToken } from "@/server/security/tokens";
+import { demoPasswordFor } from "./demo-accounts.cjs";
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   ...authConfig,
@@ -18,7 +20,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
       },
-      async authorize(credentials) {
+      async authorize(credentials, request) {
         if (!credentials?.email || !credentials?.password) {
           return null;
         }
@@ -27,8 +29,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const password = String(credentials.password);
 
         if (!email || email.length > 254 || password.length > 100) return null;
-        const { allowed } = await checkRateLimit(`credentials:${email}`, 15, 300);
-        if (!allowed) return null;
+        if (process.env.NODE_ENV === "production" && demoPasswordFor(email) === password) return null;
+        const ipLimit = await checkRateLimit(`credentials:ip:${getClientIp(request)}`, 50, 300);
+        if (!ipLimit.allowed) return null;
+        const accountLimit = await checkRateLimit(`credentials:account:${hashToken(email)}`, 15, 300);
+        if (!accountLimit.allowed) return null;
 
         const user = await prisma.user.findUnique({
           where: { email },
@@ -57,7 +62,29 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   ],
   callbacks: {
     ...authConfig.callbacks,
-    async signIn({ user }) {
+    async jwt({ token, user, trigger }) {
+      const claims = await authConfig.callbacks.jwt({ token, user });
+      if (trigger !== "update" || !claims.id) return claims;
+
+      const current = await prisma.user.findUnique({
+        where: { id: claims.id },
+        select: {
+          name: true, image: true, preferredCurrency: true, role: true,
+          sessionVersion: true, isDisabled: true, deletedAt: true,
+        },
+      });
+      if (!current || current.isDisabled || current.deletedAt ||
+          current.sessionVersion !== (claims.sessionVersion ?? 1)) return null;
+      return {
+        ...claims,
+        name: current.name,
+        image: current.image,
+        preferredCurrency: current.preferredCurrency,
+        role: current.role,
+      };
+    },
+    async signIn({ user, account, profile }) {
+      if (account?.provider === "google" && profile?.email_verified !== true) return false;
       if (!user?.id) return true;
       const record = await prisma.user.findUnique({
         where: { id: user.id },
@@ -121,11 +148,15 @@ export const getCurrentUser = cache(async () => {
     },
   });
   if (!user || user.isDisabled || user.deletedAt) return null;
-  if (
-    session.user.sessionVersion !== undefined &&
-    user.sessionVersion !== session.user.sessionVersion
-  ) {
-    return null;
+  if (user.sessionVersion !== session.user.sessionVersion) return null;
+
+  const demoPassword = process.env.NODE_ENV === "production" && demoPasswordFor(user.email);
+  if (demoPassword) {
+    const account = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { passwordHash: true },
+    });
+    if (account?.passwordHash && await bcrypt.compare(demoPassword, account.passwordHash)) return null;
   }
   return user;
 });

@@ -79,7 +79,7 @@ describe("Integration: Trip Service Lifecycle", () => {
     const repoArg = mockTripRepo.createWithDefaults.mock.calls[0][0];
     expect(repoArg.destinations[0].city).toBe("Manali");
     expect(repoArg.budgetCategories).toHaveLength(6);
-    expect(mockPrisma.reservationReference.createMany).toHaveBeenCalledTimes(1);
+    expect(repoArg.reservations).toMatchObject([{ title: "Hotel Himalayan" }]);
   });
 
   it("rejects updateTrip if return date precedes start date", async () => {

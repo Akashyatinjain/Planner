@@ -4,6 +4,8 @@ import { verifyOriginCsrf } from "@/server/security/csrf";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { apiV1Success, handleV1ApiError, resolveRequestId } from "@/lib/response";
 
+export const maxDuration = 300;
+
 export async function POST(request, { params }) {
   const requestId = resolveRequestId(request);
   try {

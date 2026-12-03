@@ -1,9 +1,9 @@
 "use client";
 
-import { apiAction } from "@/lib/api-action";
-import { useMemo, useState } from "react";
+import { apiRequest } from "@/lib/api-client";
+import { useEffect, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { LayoutGrid, List, PlusCircle, Search, Briefcase } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -18,42 +18,49 @@ import {
 import { TripCard } from "@/components/dashboard/trip-card";
 import { EmptyState } from "@/components/empty-state";
 
-export function TripsBrowser({ initialTrips, currentUserId, initialSearch = "" }) {
-  const router = useRouter();
-  const [trips, setTrips] = useState(initialTrips);
+export function TripsBrowser({ initial, currentUserId, initialSearch = "" }) {
+  const queryClient = useQueryClient();
   const [search, setSearch] = useState(initialSearch);
+  const [query, setQuery] = useState(initialSearch);
   const [status, setStatus] = useState("ALL");
   const [sort, setSort] = useState("startDate");
+  const [page, setPage] = useState(1);
   const [viewMode, setViewMode] = useState("grid");
+  const limit = initial.limit;
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return trips
-      .filter((t) => {
-        if (status !== "ALL" && t.status !== status) return false;
-        if (q) {
-          const hay = `${t.title} ${t.destinationName} ${t.originName}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        if (sort === "budget") return Number(b.totalBudget) - Number(a.totalBudget);
-        if (sort === "updated") return new Date(b.updatedAt) - new Date(a.updatedAt);
-        return new Date(a.startDate) - new Date(b.startDate);
-      });
-  }, [trips, search, status, sort]);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setQuery(search.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const showInitial = query === initialSearch && page === 1 && status === "ALL" && sort === "startDate";
+  const {
+    data: result, error, isFetching, refetch,
+  } = useQuery({
+    queryKey: ["trip-list", currentUserId, query, status, sort, page, limit],
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ q: query, status, sort, page, limit });
+      const { data, meta } = await apiRequest(`/api/v1/trips?${params}`, { signal });
+      return { items: data.items, ...meta.pagination };
+    },
+    initialData: showInitial ? { ...initial, totalPages: Math.ceil(initial.total / limit) } : undefined,
+    placeholderData: keepPreviousData,
+    staleTime: 10_000,
+  });
+  const trips = result?.items || [];
 
   async function handleDelete(tripId, title) {
     if (!window.confirm(`Delete "${title}"? This action cannot be undone.`)) return;
     try {
-      const result = await apiAction(`/api/trips/${tripId}`, { method: "DELETE" });
-      if (!result) return;
-      setTrips((prev) => prev.filter((t) => t.id !== tripId));
+      await apiRequest(`/api/v1/trips/${tripId}`, { method: "DELETE" });
+      if (trips.length === 1 && page > 1) setPage(page - 1);
+      await queryClient.invalidateQueries({ queryKey: ["trip-list", currentUserId] });
       toast.success("Trip deleted.");
-      router.refresh();
-    } catch {
-      toast.error("Failed to delete trip.");
+    } catch (error) {
+      toast.error(error.message || "Failed to delete trip.");
     }
   }
 
@@ -66,14 +73,16 @@ export function TripsBrowser({ initialTrips, currentUserId, initialSearch = "" }
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search trips"
+            maxLength={100}
             placeholder="Search trips by name or destination..."
             className="pl-10"
           />
         </div>
 
         <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-2.5">
-          <Select value={status} onValueChange={setStatus}>
-            <SelectTrigger className="w-full sm:w-40">
+          <Select value={status} onValueChange={(value) => { setStatus(value); setPage(1); }}>
+            <SelectTrigger className="w-full sm:w-40" aria-label="Trip status">
               <SelectValue placeholder="Status" />
             </SelectTrigger>
             <SelectContent>
@@ -84,11 +93,12 @@ export function TripsBrowser({ initialTrips, currentUserId, initialSearch = "" }
               <SelectItem value="ACTIVE">Active</SelectItem>
               <SelectItem value="COMPLETED">Completed</SelectItem>
               <SelectItem value="CANCELLED">Cancelled</SelectItem>
+              <SelectItem value="ARCHIVED">Archived</SelectItem>
             </SelectContent>
           </Select>
 
-          <Select value={sort} onValueChange={setSort}>
-            <SelectTrigger className="w-full sm:w-44">
+          <Select value={sort} onValueChange={(value) => { setSort(value); setPage(1); }}>
+            <SelectTrigger className="w-full sm:w-44" aria-label="Sort trips">
               <SelectValue placeholder="Sort by" />
             </SelectTrigger>
             <SelectContent>
@@ -123,11 +133,18 @@ export function TripsBrowser({ initialTrips, currentUserId, initialSearch = "" }
         </div>
       </div>
 
-      {filtered.length === 0 ? (
+      {error ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-4">
+          <p className="text-sm">{error.message}</p>
+          <Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button>
+        </div>
+      ) : isFetching && !trips.length ? (
+        <p role="status" className="py-8 text-center text-sm text-muted-foreground">Loading trips?</p>
+      ) : trips.length === 0 ? (
         <EmptyState
           icon={Briefcase}
           title="No matching trips found"
-          description="Create a new trip using our 8-step planner or adjust your search filters."
+          description="Create a trip or try different search filters."
           action={
             <Button asChild className="gap-2">
               <Link href="/trips/new">
@@ -139,7 +156,7 @@ export function TripsBrowser({ initialTrips, currentUserId, initialSearch = "" }
         />
       ) : viewMode === "list" ? (
         <div className="space-y-3">
-          {filtered.map((trip) => (
+          {trips.map((trip) => (
             <TripCard
               key={trip.id}
               trip={trip}
@@ -151,7 +168,7 @@ export function TripsBrowser({ initialTrips, currentUserId, initialSearch = "" }
         </div>
       ) : (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {filtered.map((trip) => (
+          {trips.map((trip) => (
             <TripCard
               key={trip.id}
               trip={trip}
@@ -161,6 +178,15 @@ export function TripsBrowser({ initialTrips, currentUserId, initialSearch = "" }
             />
           ))}
         </div>
+      )}
+      {(result?.totalPages > 1 || page > 1) && (
+        <nav aria-label="Trip pages" className="flex items-center justify-center gap-4">
+          <Button variant="outline" disabled={page <= 1 || isFetching} onClick={() => setPage(page - 1)}>Previous</Button>
+          <span aria-live="polite" className="text-sm text-muted-foreground">
+            Page {page} of {Math.max(1, result?.totalPages || 1)}
+          </span>
+          <Button variant="outline" disabled={page >= (result?.totalPages || 1) || isFetching} onClick={() => setPage(page + 1)}>Next</Button>
+        </nav>
       )}
     </div>
   );

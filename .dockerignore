@@ -1,0 +1,14 @@
+node_modules
+.git
+.agents
+.codex
+.aws
+.env*
+.next*
+out
+build
+dist
+coverage
+test-results
+playwright-report
+*.log

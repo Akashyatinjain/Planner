@@ -1,3 +1,4 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { AuthzError, requireTripAccess } from "@/lib/authorization";
@@ -17,6 +18,7 @@ const reorderSchema = z.object({
 
 export async function POST(request, { params }) {
   try {
+    verifyOriginCsrf(request);
     const { tripId } = await params;
     const { user } = await requireTripAccess(tripId, "EDITOR");
     const body = await readJson(request);

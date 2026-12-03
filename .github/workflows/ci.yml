@@ -39,3 +39,44 @@ jobs:
           NEXT_PHASE: phase-production-build
           DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/tripcraft"
           AUTH_SECRET: "ci-build-secret-placeholder-32-chars-min"
+
+  browser:
+    name: Browser workflows with PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: tripcraft
+          POSTGRES_PASSWORD: tripcraft
+          POSTGRES_DB: tripcraft_browser
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tripcraft -d tripcraft_browser"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      APP_URL: http://localhost:3000
+      AUTH_URL: http://localhost:3000
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+      DATABASE_URL: postgresql://tripcraft:tripcraft@127.0.0.1:5432/tripcraft_browser
+      AUTH_SECRET: browser-test-only-secret-32-chars-min
+      TRIPCRAFT_E2E_DB: "1"
+      PLACES_PROVIDER: fixture
+      ROUTES_PROVIDER: approximate
+      AI_PROVIDER: none
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npm run db:migrate:deploy
+      - run: npm run db:seed
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e -- --workers=1

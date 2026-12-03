@@ -26,15 +26,17 @@ export function slugify(text) {
 export function formatDateRange(startDate, endDate) {
   if (!startDate) return "";
   const start = new Date(startDate);
+  if (!Number.isFinite(start.getTime())) return "";
   const end = endDate ? new Date(endDate) : null;
-  const opts = { month: "short", day: "numeric", year: "numeric" };
-  if (!end || start.toDateString() === end.toDateString()) {
+  const opts = { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" };
+  if (!end || !Number.isFinite(end.getTime()) || start.toISOString().slice(0, 10) === end.toISOString().slice(0, 10)) {
     return start.toLocaleDateString("en-US", opts);
   }
-  const sameYear = start.getFullYear() === end.getFullYear();
+  const sameYear = start.getUTCFullYear() === end.getUTCFullYear();
   const startStr = start.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
+    timeZone: "UTC",
     ...(sameYear ? {} : { year: "numeric" }),
   });
   return `${startStr} – ${end.toLocaleDateString("en-US", opts)}`;
@@ -46,10 +48,10 @@ export function formatDateRange(startDate, endDate) {
 export function calculateDurationDays(startDate, endDate) {
   const start = new Date(startDate);
   const end = new Date(endDate);
-  start.setHours(0, 0, 0, 0);
-  end.setHours(0, 0, 0, 0);
+  start.setUTCHours(0, 0, 0, 0);
+  end.setUTCHours(0, 0, 0, 0);
   const diffMs = end.getTime() - start.getTime();
-  return Math.max(1, Math.round(diffMs / (1000 * 60 * 60 * 24)) + 1);
+  return Number.isFinite(diffMs) ? Math.max(1, diffMs / 86_400_000 + 1) : 1;
 }
 
 /**

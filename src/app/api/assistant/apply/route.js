@@ -1,3 +1,4 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import { z } from "zod";
 import { requireAuth } from "@/lib/authorization";
 import { apiSuccess, handleApiError, readJson } from "@/lib/api-response";
@@ -10,6 +11,7 @@ const legacyApplySchema = z.object({
 
 export async function POST(request) {
   try {
+    verifyOriginCsrf(request);
     const user = await requireAuth();
     const { messageId, decision } = legacyApplySchema.parse(await readJson(request));
     const result = await assistantService.applyProposal({

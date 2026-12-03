@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { newPasswordSchema } from "./auth.schema";
 import { optionalSafeExternalUrlSchema } from "@/server/security/url-validator";
 
 export const updateProfileSchema = z.object({
@@ -10,7 +11,7 @@ export const updateProfileSchema = z.object({
   preferredLanguage: z.string().trim().min(2).max(10).optional(),
   defaultBudget: z.preprocess(
     (val) => {
-      if (val === "" || val === undefined || val === null) return null;
+      if (val === "" || val === null) return null;
       return typeof val === "string" ? Number(val) : val;
     },
     z.number().finite().nonnegative().max(100_000_000).nullable().optional()
@@ -31,10 +32,7 @@ export const updateProfileSchema = z.object({
 
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, "Current password is required").max(100),
-  newPassword: z
-    .string()
-    .min(8, "New password must be at least 8 characters")
-    .max(100),
+  newPassword: newPasswordSchema,
 });
 
 export const deleteAccountSchema = z.object({

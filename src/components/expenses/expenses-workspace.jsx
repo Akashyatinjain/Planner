@@ -1,5 +1,6 @@
 "use client";
 
+import { escapeCsvCell } from "@/lib/csv";
 import { apiAction } from "@/lib/api-action";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -208,16 +209,16 @@ export function ExpensesWorkspace({
       ["Date", "Title", "Category", "Paid By", "Original Amount", "Currency", `Converted (${trip.currency})`, "Split Method"],
       ...filteredExpenses.map((e) => [
         new Date(e.expenseDate).toISOString().split("T")[0],
-        `"${String(e.title).replace(/"/g, '""')}"`,
+        e.title,
         e.category,
-        `"${e.paidBy?.name || "Member"}"`,
+        e.paidBy?.name || "Member",
         e.amount,
         e.currency,
         e.convertedAmount,
         e.splitMethod,
       ]),
     ];
-    const csv = rows.map((r) => r.join(",")).join("\n");
+    const csv = rows.map((row) => row.map(escapeCsvCell).join(",")).join("\r\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");

@@ -1,3 +1,4 @@
+import { verifyOriginCsrf } from "@/server/security/csrf";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/authorization";
@@ -29,6 +30,7 @@ export async function GET() {
 
 export async function PATCH(request) {
   try {
+    verifyOriginCsrf(request);
     const user = await requireAuth();
     const body = await readJson(request);
     const parsed = patchSchema.parse(body);

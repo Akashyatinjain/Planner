@@ -63,6 +63,25 @@ export function allocateEqually(total, count) {
 }
 
 /**
+ * Allocate integer minor units by weight, awarding leftover units by largest remainder.
+ */
+export function allocateWeightedMinor(totalMinor, weights) {
+  const decimals = weights.map(toDecimal);
+  const totalWeight = decimals.reduce((sum, weight) => sum.plus(weight), new Decimal(0));
+  if (totalWeight.isZero()) return weights.map(() => 0);
+
+  const portions = decimals.map((weight, index) => {
+    const exact = weight.times(totalMinor).dividedBy(totalWeight);
+    const minor = exact.floor().toNumber();
+    return { index, minor, remainder: exact.minus(minor) };
+  });
+  const unallocated = totalMinor - portions.reduce((sum, row) => sum + row.minor, 0);
+  const ranked = [...portions].sort((a, b) => b.remainder.comparedTo(a.remainder) || a.index - b.index);
+  for (const row of ranked.slice(0, unallocated)) row.minor += 1;
+  return portions.map(({ minor }) => minor);
+}
+
+/**
  * Format monetary value using currency symbol and localized thousands separators.
  */
 export function formatMoney(amount, currency = "INR") {

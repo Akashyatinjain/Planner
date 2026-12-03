@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import { allocateEqually, toDecimal } from "./money";
+import { allocateEqually, allocateWeightedMinor, toDecimal } from "./money";
 
 /**
  * Compute exact decimal-safe participant owed amounts for EQUAL, EXACT, PERCENTAGE, or SHARES splits.
@@ -30,7 +30,7 @@ export function calculateExpenseSplits({ totalAmount, splitMethod, participants 
       shareValue: toDecimal(p.value || 0).toDecimalPlaces(2).toNumber(),
     }));
     const sum = computed.reduce((acc, c) => acc.plus(c.owedAmount), new Decimal(0));
-    if (sum.minus(total).abs().gt(0.01)) {
+    if (!sum.equals(total)) {
       throw new Error(
         `Exact split amounts (${sum.toFixed(2)}) must add up to the expense total (${total.toFixed(2)}).`
       );
@@ -38,54 +38,21 @@ export function calculateExpenseSplits({ totalAmount, splitMethod, participants 
     return computed;
   }
 
-  if (splitMethod === "PERCENTAGE") {
-    const pctSum = participants.reduce((acc, p) => acc.plus(toDecimal(p.value || 0)), new Decimal(0));
-    if (pctSum.minus(100).abs().gt(0.01)) {
-      throw new Error(`Percentages (${pctSum.toFixed(2)}%) must add up to 100%.`);
+  if (splitMethod === "PERCENTAGE" || splitMethod === "SHARES") {
+    const weights = participants.map((participant) => toDecimal(participant.value || 0));
+    const sum = weights.reduce((total, value) => total.plus(value), new Decimal(0));
+    if (splitMethod === "PERCENTAGE" && sum.minus(100).abs().gt(0.01)) {
+      throw new Error(`Percentages (${sum.toFixed(2)}%) must add up to 100%.`);
     }
-
-    const totalCents = total.times(100).round().toNumber();
-    let allocatedCents = 0;
-    const rows = participants.map((p, idx) => {
-      const pct = toDecimal(p.value || 0);
-      const cents =
-        idx === participants.length - 1
-          ? totalCents - allocatedCents
-          : Math.round((totalCents * pct.toNumber()) / 100);
-      allocatedCents += cents;
-      return {
-        userId: p.userId,
-        owedAmount: new Decimal(cents).dividedBy(100).toDecimalPlaces(2).toNumber(),
-        shareValue: pct.toDecimalPlaces(4).toNumber(),
-      };
-    });
-    return rows;
-  }
-
-  if (splitMethod === "SHARES") {
-    const totalShares = participants.reduce(
-      (acc, p) => acc.plus(toDecimal(p.value || 0)),
-      new Decimal(0)
-    );
-    if (totalShares.lte(0)) {
+    if (splitMethod === "SHARES" && sum.lte(0)) {
       throw new Error("Total shares must be greater than zero.");
     }
-
-    const totalCents = total.times(100).round().toNumber();
-    let allocatedCents = 0;
-    return participants.map((p, idx) => {
-      const share = toDecimal(p.value || 0);
-      const cents =
-        idx === participants.length - 1
-          ? totalCents - allocatedCents
-          : Math.round((totalCents * share.toNumber()) / totalShares.toNumber());
-      allocatedCents += cents;
-      return {
-        userId: p.userId,
-        owedAmount: new Decimal(cents).dividedBy(100).toDecimalPlaces(2).toNumber(),
-        shareValue: share.toDecimalPlaces(4).toNumber(),
-      };
-    });
+    const amounts = allocateWeightedMinor(total.times(100).toNumber(), weights);
+    return participants.map(({ userId }, index) => ({
+      userId,
+      owedAmount: amounts[index] / 100,
+      shareValue: weights[index].toDecimalPlaces(4).toNumber(),
+    }));
   }
 
   throw new Error(`Unsupported split method: ${splitMethod}`);

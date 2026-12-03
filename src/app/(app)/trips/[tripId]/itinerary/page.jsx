@@ -76,6 +76,7 @@ export default async function TripItineraryPage({ params }) {
       planningNotes={planningNotes}
       accommodations={serializedStays}
       canEdit={canEdit}
+      realtimeEnabled={Boolean(process.env.ABLY_API_KEY)}
       currentUser={{
         id: user.id,
         name: user.name,

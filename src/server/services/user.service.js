@@ -34,7 +34,7 @@ export const userService = {
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, passwordHash: true },
+      select: { id: true, email: true, passwordHash: true },
     });
 
     if (!user?.passwordHash) {
@@ -50,12 +50,14 @@ export const userService = {
 
     const newHash = await bcrypt.hash(input.newPassword, 12);
     const bumped = await prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: userId },
-        data: {
-          passwordHash: newHash,
-          sessionVersion: { increment: 1 },
-        },
+      const changed = await tx.user.updateMany({
+        where: { id: userId, passwordHash: user.passwordHash, isDisabled: false, deletedAt: null },
+        data: { passwordHash: newHash, sessionVersion: { increment: 1 } },
+      });
+      if (!changed.count) throw new BadRequestError("Your password changed. Sign in again to continue.");
+      await tx.passwordResetToken.updateMany({
+        where: { email: user.email, usedAt: null },
+        data: { usedAt: new Date() },
       });
       return tx.user.findUnique({
         where: { id: userId },
@@ -139,14 +141,15 @@ export const userService = {
     }
 
     await prisma.$transaction(async (tx) => {
-      await recordAuditLog({
-        userId,
-        action: "USER_ACCOUNT_DELETED",
-        entityType: "USER",
-        entityId: userId,
+      await tx.auditLog.create({
+        data: { userId, action: "USER_ACCOUNT_DELETED", entityType: "USER", entityId: userId },
       });
 
+      await tx.account.deleteMany({ where: { userId } });
       await tx.session.deleteMany({ where: { userId } });
+      await tx.passwordResetToken.deleteMany({ where: { email: user.email } });
+      await tx.verificationToken.deleteMany({ where: { identifier: user.email } });
+      await tx.userPreference.deleteMany({ where: { userId } });
       await tx.savedPlace.deleteMany({ where: { userId } });
       await tx.wishlistItem.deleteMany({ where: { userId } });
       await tx.notification.deleteMany({ where: { userId } });
@@ -160,6 +163,13 @@ export const userService = {
           image: null,
           bio: null,
           homeCity: null,
+          emailVerified: null,
+          defaultBudget: null,
+          travelInterests: [],
+          preferredTransport: [],
+          dietaryPreferences: [],
+          accommodationPrefs: [],
+          notificationPrefs: {},
           isDisabled: true,
           deletedAt: new Date(),
           sessionVersion: { increment: 1 },
