@@ -24,8 +24,33 @@ const additionalDestination = z.union([
     longitude,
     timezone: z.string().max(64).nullable().optional(),
     placeReferenceId: z.string().nullable().optional(),
+    nights: z.coerce.number().int().min(1).max(30).optional().default(1),
   }),
 ]);
+
+export const originLocationTypeSchema = z
+  .enum(["HOME", "COLLEGE", "OFFICE", "STATION", "AIRPORT", "CUSTOM"])
+  .optional()
+  .default("HOME");
+
+export const unavailableSlotSchema = z.object({
+  id: z.string().min(1).optional(),
+  dayNumber: z.coerce.number().int().min(1).max(30).nullable().optional(),
+  date: z.union([calendarDateSchema, z.literal("")]).transform((v) => v || null).nullable().optional(),
+  startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Enter valid start time."),
+  endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Enter valid end time."),
+  label: z.string().trim().min(1).max(120).default("Personal commitment"),
+});
+
+export const mealPrefsSchema = z
+  .object({
+    breakfast: z.enum(["INCLUDED_OR_LOCAL", "QUICK", "SKIP"]).default("INCLUDED_OR_LOCAL"),
+    lunch: z.enum(["LOCAL_QUICK", "SITDOWN", "SKIP"]).default("LOCAL_QUICK"),
+    snacks: z.enum(["CAFE_OR_STREET", "SKIP"]).default("CAFE_OR_STREET"),
+    dinner: z.enum(["LOCAL_SITDOWN", "QUICK", "SKIP"]).default("LOCAL_SITDOWN"),
+    includeRestBreak: z.boolean().default(true),
+  })
+  .optional();
 
 export const tripStatusSchema = z.enum([
   "DRAFT",
@@ -43,6 +68,9 @@ export const existingReservationSchema = z.object({
   title: z.string().trim().min(1).max(120),
   provider: z.string().trim().max(80).optional(),
   confirmationCode: z.string().trim().max(80).optional(),
+  date: z.union([calendarDateSchema, z.literal("")]).transform((v) => v || null).nullable().optional(),
+  time: clockTime,
+  address: z.string().trim().max(250).optional(),
   referenceUrl: optionalSafeExternalUrlSchema,
   notes: z.string().trim().max(400).optional(),
 });
@@ -61,8 +89,13 @@ export const budgetAllocationSchema = z
 const tripFields = z.object({
   title: z.string().trim().min(2).max(120).optional(),
   originName: z.string().trim().min(2, "Starting location is required"),
+  originLocationType: originLocationTypeSchema,
+  originCountry: z.string().trim().max(80).nullable().optional(),
   originLat: latitude,
   originLng: longitude,
+  returnLocationName: z.string().trim().max(200).nullable().optional(),
+  returnLat: latitude,
+  returnLng: longitude,
   destinationName: z.string().trim().min(2, "Primary destination is required"),
   destinationCountry: z.string().trim().nullable().optional(),
   destinationCity: z.string().trim().nullable().optional(),
@@ -75,8 +108,11 @@ const tripFields = z.object({
   startDate: calendarDateSchema,
   endDate: calendarDateSchema,
   flexibleDates: z.boolean().optional().default(false),
+  originDepartureTime: clockTime,
   arrivalTime: clockTime,
   departureTime: clockTime,
+  requiredReturnDate: z.union([calendarDateSchema, z.literal("")]).transform((v) => v || null).nullable().optional(),
+  requiredReturnTime: clockTime,
 
   travellerType: z
     .enum(["SOLO", "COUPLE", "FAMILY", "FRIENDS", "GROUP"])
@@ -107,6 +143,9 @@ const tripFields = z.object({
   maxDailyTravelMinutes: z.coerce.number().int().min(15).max(720).nullable().optional(),
   preferredWakeTime: clockTime,
   preferredEndTime: clockTime,
+  preferredSleepTime: clockTime,
+  unavailableSlots: z.array(unavailableSlotSchema).max(20).optional().default([]),
+  mealPrefs: mealPrefsSchema,
   additionalInstructions: z.string().max(1500).nullable().optional(),
   existingReservations: z.array(existingReservationSchema).max(20).optional().default([]),
 
@@ -124,6 +163,14 @@ export const tripCreateSchema = tripFields
     {
       message: "Leaving time must be later than arrival time on a single-day trip.",
       path: ["departureTime"],
+    }
+  )
+  .refine(
+    ({ startDate, requiredReturnDate }) =>
+      !requiredReturnDate || requiredReturnDate >= startDate,
+    {
+      message: "Final return deadline date cannot be earlier than departure date.",
+      path: ["requiredReturnDate"],
     }
   );
 

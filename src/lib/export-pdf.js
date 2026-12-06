@@ -7,7 +7,7 @@ import { formatDateRange } from "./utils";
 /**
  * Generate and download a structured itinerary PDF document.
  */
-export function downloadItineraryPdf(trip, days) {
+export function downloadItineraryPdf(trip, days, budgetSummary = null, transportSegments = []) {
   const doc = new jsPDF({ unit: "pt", format: "a4" });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -24,7 +24,7 @@ export function downloadItineraryPdf(trip, days) {
   doc.setFont("helvetica", "bold");
   doc.setFontSize(20);
   doc.setTextColor(4, 120, 87);
-  doc.text("TripCraft AI — Travel Itinerary", 40, y);
+  doc.text("TripCraft AI — Complete Door-to-Door Itinerary", 40, y);
   y += 24;
 
   doc.setFontSize(16);
@@ -36,17 +36,46 @@ export function downloadItineraryPdf(trip, days) {
   doc.setFontSize(10);
   doc.setTextColor(100, 116, 139);
   doc.text(
-    `${trip.originName} -> ${trip.destinationName}  |  ${formatDateRange(trip.startDate, trip.endDate)}`,
+    `${trip.originName} -> ${trip.destinationName}${trip.returnLocationName ? ` -> ${trip.returnLocationName}` : ""}  |  ${formatDateRange(trip.startDate, trip.endDate)}`,
     40,
     y
   );
   y += 14;
+  if (trip.originDepartureTime || trip.requiredReturnTime || trip.arrivalTime) {
+    doc.text(
+      `Timing: Leave Origin ${trip.originDepartureTime || "Flex"} | Reach ${trip.arrivalTime || "Flex"} | Leave Dest ${trip.departureTime || "Flex"} | Return Deadline ${trip.requiredReturnTime || "None"}`,
+      40,
+      y
+    );
+    y += 14;
+  }
   doc.text(
-    `Budget: ${formatMoney(trip.totalBudget, trip.currency)}  |  Estimated Activities: ${formatMoney(trip.estimatedTotalCost, trip.currency)}`,
+    `Budget: ${formatMoney(trip.totalBudget, trip.currency)}  |  Total Est.: ${formatMoney(budgetSummary ? budgetSummary.estimatedTotalMinor / 100 : trip.estimatedTotalCost, trip.currency)}`,
     40,
     y
   );
-  y += 22;
+  y += 20;
+
+  if (Array.isArray(transportSegments) && transportSegments.length > 0) {
+    ensureSpace(50);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(15, 23, 42);
+    doc.text("Intercity & Door-to-Door Logistics", 40, y);
+    y += 14;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    for (const seg of transportSegments) {
+      ensureSpace(22);
+      doc.text(
+        `${seg.direction}: ${seg.mode} (${seg.originName} -> ${seg.destinationName})${seg.departureTime ? ` dep ${seg.departureTime}` : ""}${seg.checkInLeadMin ? ` [buffer ${seg.checkInLeadMin}m]` : ""}`,
+        48,
+        y
+      );
+      y += 13;
+    }
+    y += 8;
+  }
 
   for (const day of days) {
     ensureSpace(64);
@@ -68,7 +97,7 @@ export function downloadItineraryPdf(trip, days) {
       doc.setFontSize(10);
       doc.setTextColor(15, 23, 42);
       const timeLabel = act.startTime ? `${act.startTime} - ${act.endTime || ""}` : "Flexible";
-      doc.text(`${timeLabel}  |  ${act.title}`, 48, y);
+      doc.text(`${timeLabel}  |  ${act.title}${act.bookingRequired ? " [Pre-book]" : ""}`, 48, y);
 
       doc.setFont("helvetica", "normal");
       doc.setTextColor(4, 120, 87);
@@ -82,8 +111,9 @@ export function downloadItineraryPdf(trip, days) {
 
       doc.setFontSize(9);
       doc.setTextColor(100, 116, 139);
+      const addr = act.address && act.address !== act.locationName ? `${act.locationName} (${act.address})` : act.locationName;
       const locLine = doc.splitTextToSize(
-        `${act.locationName}${act.notes ? ` — Note: ${act.notes}` : ""}`,
+        `${addr}${act.queueTimeMin > 0 ? ` • Queue ~${act.queueTimeMin}m` : ""}${act.notes ? ` — ${act.notes}` : ""}`,
         pageWidth - 96
       );
       doc.text(locLine, 56, y);

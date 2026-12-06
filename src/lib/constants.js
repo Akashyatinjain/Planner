@@ -40,9 +40,23 @@ export const TRANSPORT_MODES = [
   { value: "CAR", label: "Car" },
   { value: "MOTORCYCLE", label: "Motorcycle" },
   { value: "RENTAL_SCOOTER", label: "Rental scooter" },
+  { value: "METRO", label: "Metro / Urban Rail" },
+  { value: "AUTO", label: "Auto-rickshaw" },
+  { value: "TAXI", label: "Cab / Taxi" },
+  { value: "FERRY", label: "Ferry / Boat" },
+  { value: "SHARED_TRANSPORT", label: "Shared Shuttle / Carpool" },
   { value: "PUBLIC_TRANSPORT", label: "Public transportation" },
   { value: "WALKING", label: "Walking" },
   { value: "MIXED", label: "Mixed transportation" },
+];
+
+export const ORIGIN_LOCATION_TYPES = [
+  { value: "HOME", label: "Home" },
+  { value: "COLLEGE", label: "College / Campus" },
+  { value: "OFFICE", label: "Office / Workplace" },
+  { value: "STATION", label: "Railway / Bus Station" },
+  { value: "AIRPORT", label: "Airport" },
+  { value: "CUSTOM", label: "Custom location" },
 ];
 
 export const ACCOMMODATION_OPTIONS = [

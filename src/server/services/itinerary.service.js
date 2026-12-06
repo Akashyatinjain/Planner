@@ -24,6 +24,8 @@ import {
   activityCreateSchema,
   activityReorderSchema,
   activityUpdateSchema,
+  itineraryDelaySchema,
+  itineraryGenerateSchema,
   itineraryOptimizeSchema,
   itineraryPatchSchema,
   itineraryRestoreSchema,
@@ -54,7 +56,14 @@ export const itineraryService = {
   async startGeneration(
     tripId,
     userId,
-    { dayNumber = null, arrivalTime = undefined, departureTime = undefined, idempotencyKey = null } = {}
+    {
+      dayNumber = null,
+      originDepartureTime = undefined,
+      arrivalTime = undefined,
+      departureTime = undefined,
+      requiredReturnTime = undefined,
+      idempotencyKey = null,
+    } = {}
   ) {
     const { trip } = await requireTripAccess(tripId, "EDITOR");
     if (trip.durationDays > MAX_ITINERARY_DAYS) {
@@ -64,7 +73,12 @@ export const itineraryService = {
       throw new BadRequestError("Choose a day within the trip dates.");
     }
 
-    if (arrivalTime !== undefined || departureTime !== undefined) {
+    if (
+      originDepartureTime !== undefined ||
+      arrivalTime !== undefined ||
+      departureTime !== undefined ||
+      requiredReturnTime !== undefined
+    ) {
       const nextArrival = arrivalTime !== undefined ? arrivalTime : trip.arrivalTime;
       const nextDeparture = departureTime !== undefined ? departureTime : trip.departureTime;
       if (trip.durationDays === 1 && nextArrival && nextDeparture && nextDeparture <= nextArrival) {
@@ -75,8 +89,10 @@ export const itineraryService = {
       await prisma.trip.update({
         where: { id: tripId },
         data: {
+          ...(originDepartureTime !== undefined ? { originDepartureTime } : {}),
           ...(arrivalTime !== undefined ? { arrivalTime } : {}),
           ...(departureTime !== undefined ? { departureTime } : {}),
+          ...(requiredReturnTime !== undefined ? { requiredReturnTime } : {}),
         },
       });
     }
@@ -564,8 +580,16 @@ export const itineraryService = {
             ? { transportationMode: parsed.transportationMode }
             : {}),
           ...(parsed.notes !== undefined ? { notes: parsed.notes } : {}),
-          ...(parsed.isCompleted !== undefined ? { isCompleted: parsed.isCompleted } : {}),
+          ...(parsed.isCompleted !== undefined
+            ? {
+                isCompleted: parsed.isCompleted,
+                completedAt: parsed.isCompleted ? new Date() : null,
+              }
+            : {}),
           ...(parsed.isLocked !== undefined ? { isLocked: parsed.isLocked } : {}),
+          ...(parsed.delayMinutes !== undefined ? { delayMinutes: parsed.delayMinutes } : {}),
+          ...(parsed.actualStartTime !== undefined ? { actualStartTime: parsed.actualStartTime } : {}),
+          ...(parsed.actualEndTime !== undefined ? { actualEndTime: parsed.actualEndTime } : {}),
           ...(parsed.bookingUrl !== undefined ? { bookingUrl: parsed.bookingUrl } : {}),
           version: { increment: 1 },
         },
@@ -660,5 +684,80 @@ export const itineraryService = {
     await publishTripEvent(tripId, "itinerary.updated", { actorId: userId });
 
     return { reordered: true };
+  },
+
+  async shiftDayScheduleTx(tx, { tripId, dayId, fromActivityId = null, delayMinutes }) {
+    const day = await tx.itineraryDay.findFirst({
+      where: { id: dayId, tripId },
+      include: { activities: { orderBy: { sortOrder: "asc" } } },
+    });
+    if (!day) throw new NotFoundError("Itinerary day not found.");
+
+    const startIdx = fromActivityId
+      ? Math.max(0, day.activities.findIndex((a) => a.id === fromActivityId))
+      : 0;
+    const shifted = [];
+
+    for (let i = startIdx; i < day.activities.length; i++) {
+      const act = day.activities[i];
+      if (act.isCompleted || act.isLocked) continue;
+      const curStart = act.startMinute ?? parseTimeToMinutes(act.startTime) ?? 9 * 60;
+      const curEnd = act.endMinute ?? parseTimeToMinutes(act.endTime) ?? curStart + (act.durationMinutes || 60);
+      const dur = Math.max(15, curEnd - curStart);
+      const nextStart = Math.max(0, Math.min(23 * 60 + 30 - dur, curStart + delayMinutes));
+      const nextEnd = Math.min(23 * 60 + 50, nextStart + dur);
+      const nextStartStr = formatMinutesToTime(nextStart);
+      const nextEndStr = formatMinutesToTime(nextEnd);
+
+      await tx.activity.update({
+        where: { id: act.id },
+        data: {
+          startMinute: nextStart,
+          endMinute: nextEnd,
+          startTime: nextStartStr,
+          endTime: nextEndStr,
+          timeSlot: resolveTimeSlotFromMinute(nextStart),
+          delayMinutes: (act.delayMinutes || 0) + delayMinutes,
+          version: { increment: 1 },
+        },
+      });
+      shifted.push({ id: act.id, title: act.title, startTime: nextStartStr, endTime: nextEndStr });
+    }
+    return { dayNumber: day.dayNumber, shiftedCount: shifted.length, shifted };
+  },
+
+  async reportDelay(tripId, userId, rawInput) {
+    const { trip } = await requireTripAccess(tripId, "EDITOR");
+    const parsed = itineraryDelaySchema.parse(rawInput);
+
+    const outcome = await prisma.$transaction(async (tx) => {
+      await itineraryRepository.claimTripVersionTx(
+        tx,
+        tripId,
+        parsed.expectedVersion ?? trip.version
+      );
+      return this.shiftDayScheduleTx(tx, {
+        tripId,
+        dayId: parsed.dayId,
+        fromActivityId: parsed.fromActivityId || null,
+        delayMinutes: parsed.delayMinutes,
+      });
+    });
+
+    await recordAuditLog({
+      tripId,
+      userId,
+      action: "ITINERARY_DELAY_SHIFTED",
+      entityType: "ItineraryDay",
+      entityId: parsed.dayId,
+      details: {
+        delayMinutes: parsed.delayMinutes,
+        shiftedCount: outcome.shiftedCount,
+        reason: parsed.reason || null,
+      },
+    });
+    await publishTripEvent(tripId, "itinerary.updated", { actorId: userId });
+
+    return outcome;
   },
 };

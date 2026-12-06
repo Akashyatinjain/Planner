@@ -6,6 +6,7 @@ import { roundMoney } from "../money";
 import { placesIntegrationService } from "@/server/integrations/places/places.service";
 import { weatherIntegrationService } from "@/server/integrations/weather/weather.service";
 import { validateGeneratedItinerary } from "@/server/planner/itinerary-validator";
+import { calculateDeterministicTripBudget } from "@/server/planner/budget-calculator";
 import { NotFoundError } from "../errors";
 
 /**
@@ -25,7 +26,8 @@ export const ASSISTANT_TOOLS = {
           include: { activities: { orderBy: { sortOrder: "asc" } } },
         },
         expenses: { select: { convertedAmount: true, category: true } },
-        accommodations: { select: { id: true, name: true, checkInDate: true, checkOutDate: true } },
+        accommodations: { select: { id: true, name: true, checkInDate: true, checkOutDate: true, totalCostMinor: true, currency: true, isConfirmed: true, sourceProvider: true } },
+        transportSegments: true,
       },
     });
     if (!trip) throw new NotFoundError("Trip not found");
@@ -35,19 +37,37 @@ export const ASSISTANT_TOOLS = {
       title: trip.title,
       role,
       version: trip.version,
+      originName: trip.originName,
+      returnLocationName: trip.returnLocationName,
       destinationName: trip.destinationName,
       destinationLat: trip.destinationLat,
       destinationLng: trip.destinationLng,
       timezone: trip.timezone || "Asia/Kolkata",
+      startDate: trip.startDate,
+      endDate: trip.endDate,
+      durationDays: trip.durationDays,
+      adultsCount: trip.adultsCount,
+      childrenCount: trip.childrenCount,
       currency: trip.currency,
       totalBudget: Number(trip.totalBudget),
+      totalBudgetMinor: Number(trip.totalBudgetMinor || 0),
       estimatedTotalCost: Number(trip.estimatedTotalCost),
+      originDepartureTime: trip.originDepartureTime,
+      arrivalTime: trip.arrivalTime,
+      departureTime: trip.departureTime,
+      requiredReturnDate: trip.requiredReturnDate,
+      requiredReturnTime: trip.requiredReturnTime,
+      travelStyle: trip.travelStyle,
+      transportModes: trip.transportModes,
+      includesTransport: trip.includesTransport,
+      includesAccommodation: trip.includesAccommodation,
       pace: trip.pace,
       interests: trip.interests,
       accommodationsCount: trip.accommodations.length,
       days: trip.days.map((d) => ({
         id: d.id,
         dayNumber: d.dayNumber,
+        dayType: d.dayType,
         date: d.date,
         localDate: d.localDate,
         title: d.title,
@@ -58,7 +78,10 @@ export const ASSISTANT_TOOLS = {
           id: a.id,
           title: a.title,
           activityType: a.activityType,
+          anchorType: a.anchorType,
+          priority: a.priority,
           locationName: a.locationName,
+          address: a.address,
           latitude: a.latitude,
           longitude: a.longitude,
           startTime: a.startTime,
@@ -67,6 +90,8 @@ export const ASSISTANT_TOOLS = {
           travelTimeFromPrevMin: a.travelTimeFromPrevMin,
           estimatedCost: Number(a.estimatedCost),
           isLocked: a.isLocked,
+          isCompleted: a.isCompleted,
+          delayMinutes: a.delayMinutes,
           verificationStatus: a.verificationStatus,
           placeReferenceId: a.placeReferenceId,
         })),
@@ -180,19 +205,26 @@ export const ASSISTANT_TOOLS = {
   },
 
   async validateItinerary({ tripId }) {
-    const tripContext = await this.getTrip({ tripId });
-    const budgetSummary = {
-      totalBudget: tripContext.totalBudget,
-      estimatedTotalCost: tripContext.estimatedTotalCost,
-    };
+    const trip = await prisma.trip.findUnique({
+      where: { id: tripId },
+      include: {
+        days: { orderBy: { dayNumber: "asc" }, include: { activities: { orderBy: { sortOrder: "asc" } } } },
+        accommodations: true,
+        transportSegments: true,
+      },
+    });
+    if (!trip) throw new NotFoundError("Trip not found");
+
+    const budgetSummary = calculateDeterministicTripBudget({
+      trip,
+      days: trip.days,
+      accommodations: trip.accommodations,
+      transportSegments: trip.transportSegments,
+    });
 
     const result = validateGeneratedItinerary({
-      trip: {
-        ...tripContext,
-        mustVisit: [],
-        placesToAvoid: [],
-      },
-      days: tripContext.days,
+      trip,
+      days: trip.days,
       candidates: [],
       budgetSummary,
     });
@@ -202,6 +234,11 @@ export const ASSISTANT_TOOLS = {
       violations: result.violations,
       warnings: result.warnings,
       metrics: result.metrics,
+      budgetSummary: {
+        isWithinBudget: budgetSummary.isWithinBudget,
+        shortfallMinor: budgetSummary.shortfallMinor,
+        currency: budgetSummary.currency,
+      },
     };
   },
 

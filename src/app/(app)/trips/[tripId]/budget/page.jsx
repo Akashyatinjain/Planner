@@ -31,7 +31,14 @@ export default async function TripBudgetPage({ params }) {
   const currentMember = trip.members.find((m) => m.userId === user.id);
   const role = trip.ownerId === user.id ? "OWNER" : currentMember?.role || "VIEWER";
   const canEdit = role === "OWNER" || role === "EDITOR";
-  const budgetSummary = trip.days.length ? calculateDeterministicTripBudget({ trip, days: trip.days }) : null;
+  const budgetSummary = trip.days.length
+    ? calculateDeterministicTripBudget({
+        trip,
+        days: trip.days,
+        accommodations: trip.accommodations,
+        transportSegments: trip.transportSegments,
+      })
+    : null;
 
   return (
     <BudgetDashboard

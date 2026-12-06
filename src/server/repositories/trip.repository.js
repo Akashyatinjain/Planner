@@ -26,13 +26,18 @@ export function mapTripSummaryDto(trip) {
 }
 
 function reservationValues(reservation) {
+  const detailsJson = {};
+  if (reservation.notes) detailsJson.notes = reservation.notes;
+  if (reservation.date) detailsJson.date = reservation.date;
+  if (reservation.time) detailsJson.time = reservation.time;
+  if (reservation.address) detailsJson.address = reservation.address;
   return {
     entityType: reservation.entityType,
     title: reservation.title,
     provider: reservation.provider || null,
     confirmationCode: reservation.confirmationCode || null,
     referenceUrl: reservation.referenceUrl || null,
-    detailsJson: reservation.notes ? { notes: reservation.notes } : undefined,
+    detailsJson: Object.keys(detailsJson).length > 0 ? detailsJson : undefined,
   };
 }
 

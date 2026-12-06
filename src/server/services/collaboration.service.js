@@ -35,6 +35,9 @@ const memberRoleSchema = z.object({
 const packingCreateSchema = z.object({
   label: z.string().trim().min(1).max(160),
   category: z.string().trim().max(60).default("Essentials"),
+  priority: z.enum(["MANDATORY", "OPTIONAL"]).optional().default("MANDATORY"),
+  quantity: z.coerce.number().int().min(1).max(99).optional().default(1),
+  notes: z.string().trim().max(300).nullable().optional(),
   assignedToId: z.string().nullable().optional(),
 });
 
@@ -428,6 +431,9 @@ export const collaborationService = {
         tripId,
         label: parsed.label,
         category: parsed.category,
+        priority: parsed.priority,
+        quantity: parsed.quantity,
+        notes: parsed.notes || null,
         assignedToId: parsed.assignedToId || null,
         createdById: userId,
       },

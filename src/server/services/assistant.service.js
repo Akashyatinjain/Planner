@@ -13,7 +13,9 @@ import { publishTripEvent } from "@/lib/realtime";
 import { majorToMinor } from "@/server/repositories/base";
 import { assistantRepository } from "@/server/repositories/assistant.repository";
 import { runItineraryGeneration } from "@/server/planner/orchestrator";
+import { itineraryService } from "@/server/services/itinerary.service";
 import { getRegionalTravelAdvisories } from "@/server/integrations/transport/transport.service";
+import { formatMinutesToTime, parseTimeToMinutes } from "@/server/planner/time-scheduler";
 
 const chatInputSchema = z.object({
   tripId: z.string().nullable().optional(),
@@ -53,6 +55,9 @@ const proposalActionSchema = z.discriminatedUnion("type", [
       longitude: z.number().finite().min(-180).max(180).nullish(),
       estimatedCost: costSchema.default(0),
       activityType: z.string().max(60).default("SIGHTSEEING"),
+      startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+      endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+      durationMinutes: z.coerce.number().int().min(10).max(720).optional(),
       verificationStatus: z
         .enum(["VERIFIED", "ESTIMATED", "UNVERIFIED", "STALE", "UNAVAILABLE"])
         .optional(),
@@ -69,6 +74,54 @@ const proposalActionSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("UPDATE_BUDGET"),
     payload: z.object({ totalBudget: costSchema.min(0.01) }),
+  }),
+  z.object({
+    type: z.literal("REPORT_DELAY"),
+    payload: z.object({
+      dayId: actionIdSchema,
+      dayNumber: z.coerce.number().int().positive().optional(),
+      delayMinutes: z.coerce.number().int().min(-120).max(360),
+      fromActivityId: actionIdSchema.optional(),
+      reason: z.string().max(240).optional(),
+    }),
+  }),
+  z.object({
+    type: z.literal("SWAP_DAYS"),
+    payload: z.object({
+      dayNumberA: z.coerce.number().int().positive(),
+      dayNumberB: z.coerce.number().int().positive(),
+    }),
+  }),
+  z.object({
+    type: z.literal("CHANGE_TRANSPORT_MODE"),
+    payload: z.object({
+      transportMode: z.enum([
+        "FLIGHT",
+        "TRAIN",
+        "BUS",
+        "CAR",
+        "MOTORCYCLE",
+        "RENTAL_SCOOTER",
+        "METRO",
+        "AUTO",
+        "TAXI",
+        "FERRY",
+        "SHARED_TRANSPORT",
+        "PUBLIC_TRANSPORT",
+      ]),
+    }),
+  }),
+  z.object({
+    type: z.literal("UPDATE_TIMING_CONSTRAINTS"),
+    payload: z.object({
+      originDepartureTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+      arrivalTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+      departureTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+      requiredReturnTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+      returnLocationName: z.string().trim().min(2).max(200).optional(),
+      travelStyle: z.enum(["BUDGET", "STANDARD", "LUXURY"]).optional(),
+      extendDays: z.coerce.number().int().min(1).max(7).optional(),
+    }),
   }),
 ]);
 
@@ -92,6 +145,10 @@ const assistantAiSchema = z.object({
         "REGENERATE_DAY",
         "OPTIMIZE_ROUTE",
         "UPDATE_BUDGET",
+        "REPORT_DELAY",
+        "SWAP_DAYS",
+        "CHANGE_TRANSPORT_MODE",
+        "UPDATE_TIMING_CONSTRAINTS",
       ]),
       summary: z.string(),
       payload: z.record(z.any()),
@@ -163,12 +220,212 @@ async function buildRuleBasedReply({ trip, budget, validation, message, canEdit,
     };
   }
 
+  // Delay / running late / schedule shift intent
+  const delayMatch =
+    lower.match(/(\d+(?:\.\d+)?)\s*(?:hr|hrs|hour|hours|h)\s*(?:late|delay|delayed|behind|later)/) ||
+    lower.match(/(?:delay|delayed|late|shift)\s*(?:by|for|ahead)?\s*(\d+(?:\.\d+)?)\s*(?:hr|hrs|hour|hours|h)\b/);
+  const minDelayMatch =
+    lower.match(/(\d+)\s*(?:m|min|mins|minutes?)\s*(?:late|delay|delayed|behind|later)/) ||
+    lower.match(/(?:delay|delayed|late|shift)\s*(?:by|for|ahead)?\s*(\d+)\s*(?:m|min|mins|minutes?)\b/);
+  if (delayMatch || minDelayMatch || lower.includes("running late") || lower.includes("flight delayed")) {
+    const delayMinutes = delayMatch
+      ? Math.round(Number(delayMatch[1]) * 60)
+      : minDelayMatch
+        ? Number(minDelayMatch[1])
+        : 60;
+    const dayNumMatch = lower.match(/\bday\s*(\d+)\b/);
+    const targetDayNum = dayNumMatch ? Number(dayNumMatch[1]) : 1;
+    const targetDay = trip.days.find((d) => d.dayNumber === targetDayNum) || trip.days[0];
+    if (targetDay) {
+      const proposal = canEdit
+        ? await ASSISTANT_TOOLS.proposeItineraryChanges({
+            tripId: trip.id,
+            summary: `Shift Day ${targetDay.dayNumber} upcoming stops by +${delayMinutes} min due to delay`,
+            action: {
+              type: "REPORT_DELAY",
+              payload: {
+                dayId: targetDay.id,
+                dayNumber: targetDay.dayNumber,
+                delayMinutes: Math.min(360, Math.max(15, delayMinutes)),
+                reason: message.slice(0, 120),
+              },
+            },
+            travelTimeDeltaMin: delayMinutes,
+            constraintWarnings:
+              trip.requiredReturnTime && targetDay.dayNumber === trip.days.length
+                ? [`Verify return departure remains clear of your ${trip.requiredReturnTime} return deadline.`]
+                : [],
+          })
+        : null;
+      return {
+        replyMarkdown: `Understood — shifting upcoming unlocked activities on **Day ${targetDay.dayNumber}** forward by **${delayMinutes} minutes** preserves your completed/locked bookings cleanly.`,
+        toolCalls: toolLogs,
+        proposedAction: proposal,
+      };
+    }
+  }
+
+  // Swap two days intent (e.g., "swap Day 2 and Day 3")
+  const swapMatch = lower.match(/\b(?:swap|switch|exchange)\s+day\s*(\d+)\s*(?:and|with|&|to)\s*day\s*(\d+)/i);
+  if (swapMatch) {
+    const dayA = Number(swapMatch[1]);
+    const dayB = Number(swapMatch[2]);
+    const existsA = trip.days.find((d) => d.dayNumber === dayA);
+    const existsB = trip.days.find((d) => d.dayNumber === dayB);
+    if (existsA && existsB && dayA !== dayB) {
+      const proposal = canEdit
+        ? await ASSISTANT_TOOLS.proposeItineraryChanges({
+            tripId: trip.id,
+            summary: `Swap Day ${dayA} and Day ${dayB} schedules cleanly`,
+            action: {
+              type: "SWAP_DAYS",
+              payload: { dayNumberA: dayA, dayNumberB: dayB },
+            },
+          })
+        : null;
+      return {
+        replyMarkdown: `I can swap **Day ${dayA}** (${existsA.title || "activities"}) and **Day ${dayB}** (${existsB.title || "activities"}) while keeping calendar dates aligned.`,
+        toolCalls: toolLogs,
+        proposedAction: proposal,
+      };
+    }
+  }
+
+  // Switch transport mode intent (e.g., "use trains instead of flights", "switch to bus")
+  const modeSwitchMatch = lower.match(
+    /\b(?:use|switch\s+to|change\s+to|prefer)\s+(trains?|flights?|bus(?:es)?|metro|car|auto)\b/i
+  );
+  if (modeSwitchMatch) {
+    const raw = modeSwitchMatch[1].toLowerCase();
+    const mapped = raw.startsWith("train")
+      ? "TRAIN"
+      : raw.startsWith("flight")
+        ? "FLIGHT"
+        : raw.startsWith("bus")
+          ? "BUS"
+          : raw.startsWith("metro")
+            ? "METRO"
+            : raw.startsWith("auto")
+              ? "AUTO"
+              : "CAR";
+    const proposal = canEdit
+      ? await ASSISTANT_TOOLS.proposeItineraryChanges({
+          tripId: trip.id,
+          summary: `Switch primary transport to ${mapped} and recalculate door-to-door schedule & fares`,
+          action: {
+            type: "CHANGE_TRANSPORT_MODE",
+            payload: { transportMode: mapped },
+          },
+          constraintWarnings: [
+            "Re-running schedule adjusts transit durations, station/airport buffers, and fare estimates.",
+          ],
+        })
+      : null;
+    return {
+      replyMarkdown: `I can switch your primary mode to **${mapped}** and regenerate your door-to-door timeline, check-in buffers, and budget breakdown.`,
+      toolCalls: toolLogs,
+      proposedAction: proposal,
+    };
+  }
+
+  // Return deadline / arrival time / cheaper stay / extend days intent
+  const deadlineMatch = message.match(
+    /\b(?:reach|be back|return)(?:\s+(?:to|at)?\s*([a-zA-Z0-9\s,.-]{2,40}?))?\s+(?:before|by)\s+(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i
+  );
+  if (
+    deadlineMatch ||
+    lower.includes("cheaper hotel") ||
+    lower.includes("cheaper stay") ||
+    lower.includes("budget hotel") ||
+    lower.includes("extend trip")
+  ) {
+    const updates = {};
+    const descParts = [];
+    if (deadlineMatch) {
+      let hr = Number(deadlineMatch[2]);
+      const min = Number(deadlineMatch[3] || 0);
+      const ap = (deadlineMatch[4] || "").toLowerCase();
+      if (ap === "pm" && hr < 12) hr += 12;
+      if (ap === "am" && hr === 12) hr = 0;
+      const clock = `${String(hr).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+      updates.requiredReturnTime = clock;
+      if (deadlineMatch[1]?.trim()) {
+        updates.returnLocationName = deadlineMatch[1].trim();
+      }
+      descParts.push(`return deadline ${clock}${updates.returnLocationName ? ` at ${updates.returnLocationName}` : ""}`);
+    }
+    if (lower.includes("cheaper hotel") || lower.includes("cheaper stay") || lower.includes("budget hotel")) {
+      updates.travelStyle = "BUDGET";
+      descParts.push("budget-tier accommodation");
+    }
+    if (lower.includes("extend trip")) {
+      const extMatch = lower.match(/(\d+)\s*day/);
+      updates.extendDays = extMatch ? Math.min(7, Number(extMatch[1])) : 1;
+      descParts.push(`extend trip by ${updates.extendDays} day(s)`);
+    }
+    const proposal =
+      canEdit && Object.keys(updates).length > 0
+        ? await ASSISTANT_TOOLS.proposeItineraryChanges({
+            tripId: trip.id,
+            summary: `Update trip (${descParts.join(", ")}) and re-solve itinerary backwards`,
+            action: { type: "UPDATE_TIMING_CONSTRAINTS", payload: updates },
+          })
+        : null;
+    if (proposal) {
+      return {
+        replyMarkdown: `I can update your plan (${descParts.join(", ")}) and recalculate all daily slots backwards cleanly.`,
+        toolCalls: toolLogs,
+        proposedAction: proposal,
+      };
+    }
+  }
+
+  // Insert meal / rest break intent
+  if (/\b(?:add|insert|include)\b.*\b(?:lunch|dinner|breakfast|snack|tea|break)\b/i.test(lower)) {
+    const dayNumMatch = lower.match(/\bday\s*(\d+)\b/);
+    const dayObj = trip.days.find((d) => d.dayNumber === Number(dayNumMatch?.[1] || 1)) || trip.days[0];
+    if (dayObj && canEdit) {
+      const isDinner = lower.includes("dinner");
+      const isBreakfast = lower.includes("breakfast");
+      const isTea = lower.includes("tea") || lower.includes("snack") || lower.includes("break");
+      const start = isBreakfast ? "08:30" : isDinner ? "19:30" : isTea ? "16:30" : "13:00";
+      const end = isBreakfast ? "09:15" : isDinner ? "20:30" : isTea ? "17:00" : "13:45";
+      const title = isBreakfast ? "Breakfast Break" : isDinner ? "Dinner Break" : isTea ? "Tea & Refreshment Break" : "Lunch Break";
+      const proposal = await ASSISTANT_TOOLS.proposeItineraryChanges({
+        tripId: trip.id,
+        summary: `Add "${title}" (${start}–${end}) on Day ${dayObj.dayNumber}`,
+        action: {
+          type: "ADD_ACTIVITY",
+          payload: {
+            dayId: dayObj.id,
+            title,
+            locationName: trip.destinationName,
+            activityType: isTea && lower.includes("break") && !lower.includes("tea") ? "RELAXATION" : "FOOD",
+            startTime: start,
+            endTime: end,
+            durationMinutes: 45,
+            estimatedCost: isTea ? 150 : 450,
+            verificationStatus: "ESTIMATED",
+          },
+        },
+        addedPlaces: [title],
+        beforeCost: budget.estimatedActivitiesCost,
+        afterCost: roundMoney(budget.estimatedActivitiesCost + (isTea ? 150 : 450)),
+      });
+      return {
+        replyMarkdown: `I can add **${title}** (${start}–${end}) on **Day ${dayObj.dayNumber}**.`,
+        toolCalls: toolLogs,
+        proposedAction: proposal,
+      };
+    }
+  }
+
   // Validation / conflict check intent
   if (lower.includes("validate") || lower.includes("check") || lower.includes("conflict") || lower.includes("issue")) {
     toolLogs.push("validateItinerary");
     const issueLines = [
       ...validation.violations.map((v) => `- **Conflict**: ${v.message}`),
-      ...validation.warnings.map((w) => `- **Advisory**: ${w.message}`),
+      ...validation.warnings.map((w) => `- **Advisory**: ${typeof w === "string" ? w : w.message}`),
     ];
     return {
       replyMarkdown:
@@ -401,20 +658,30 @@ async function applyTripActionTx(tx, trip, action, route) {
       break;
     }
     case "ADD_ACTIVITY": {
-      const { dayId, verificationStatus, ...activity } = action.payload;
+      const { dayId, verificationStatus, startTime, endTime, durationMinutes, ...activity } = action.payload;
       const day = await tx.itineraryDay.findFirst({
         where: { id: dayId, tripId },
-        select: { activities: { select: { sortOrder: true }, orderBy: { sortOrder: "desc" }, take: 1 } },
+        select: { localDate: true, activities: { select: { sortOrder: true }, orderBy: { sortOrder: "desc" }, take: 1 } },
       });
       if (!day) throw new NotFoundError("Target day not found for this trip.");
+      const startMin = parseTimeToMinutes(startTime || "14:00") ?? 14 * 60;
+      const durMin = durationMinutes || (endTime && parseTimeToMinutes(endTime) ? Math.max(15, parseTimeToMinutes(endTime) - startMin) : 60);
+      const endStr = endTime || formatMinutesToTime(Math.min(23 * 60 + 45, startMin + durMin));
       await tx.activity.create({
         data: {
           ...activity,
           dayId,
           tripId,
+          localDate: day.localDate || null,
+          startTime: startTime || "14:00",
+          endTime: endStr,
+          startMinute: startMin,
+          endMinute: Math.min(23 * 60 + 50, startMin + durMin),
+          durationMinutes: durMin,
+          estimatedCostMinor: BigInt(majorToMinor(activity.estimatedCost || 0)),
           currency: trip.currency,
           sortOrder: (day.activities[0]?.sortOrder ?? -1) + 1,
-          timeSlot: "AFTERNOON",
+          timeSlot: startMin < 12 * 60 ? "MORNING" : startMin < 17 * 60 ? "AFTERNOON" : "EVENING",
           verificationStatus: verificationStatus || "UNVERIFIED",
         },
       });
@@ -427,8 +694,14 @@ async function applyTripActionTx(tx, trip, action, route) {
           where: { id: act.id, dayId: action.payload.dayId, tripId, version: act.version },
           data: {
             sortOrder: index,
+            startTime: act.startTime,
+            endTime: act.endTime,
+            startMinute: act.startMinute ?? null,
+            endMinute: act.endMinute ?? null,
+            timeSlot: act.timeSlot,
             distanceFromPrevKm: act.distanceFromPrevKm ?? null,
             travelTimeFromPrevMin: act.travelTimeFromPrevMin ?? null,
+            transportationMode: act.transportationMode || null,
             version: { increment: 1 },
           },
         });
@@ -436,14 +709,57 @@ async function applyTripActionTx(tx, trip, action, route) {
       await tx.itineraryDay.update({
         where: { id: action.payload.dayId, tripId },
         data: {
-          routeDistanceKm: route.optimizedDistanceKm,
-          routeDurationMin: route.optimizedDurationMin,
-          estimatedTravelTimeMin: route.optimizedDurationMin,
+          routeDistanceKm: route.totalDistanceKm ?? route.optimizedDistanceKm,
+          routeDurationMin: route.totalDurationMin ?? route.optimizedDurationMin,
+          estimatedTravelTimeMin: route.totalDurationMin ?? route.optimizedDurationMin,
           routePolyline: route.polyline || Prisma.DbNull,
           isOptimized: true,
         },
       });
       break;
+    case "REPORT_DELAY":
+      await itineraryService.shiftDayScheduleTx(tx, {
+        tripId,
+        dayId: action.payload.dayId,
+        fromActivityId: action.payload.fromActivityId || null,
+        delayMinutes: action.payload.delayMinutes,
+      });
+      break;
+    case "SWAP_DAYS": {
+      const dayA = await tx.itineraryDay.findFirst({
+        where: { tripId, dayNumber: action.payload.dayNumberA },
+        include: { activities: true },
+      });
+      const dayB = await tx.itineraryDay.findFirst({
+        where: { tripId, dayNumber: action.payload.dayNumberB },
+        include: { activities: true },
+      });
+      if (!dayA || !dayB) throw new NotFoundError("Both days must exist to swap schedules.");
+      const aDate = dayA.localDate || dayA.date.toISOString().slice(0, 10);
+      const bDate = dayB.localDate || dayB.date.toISOString().slice(0, 10);
+      if (dayA.activities.length) {
+        await tx.activity.updateMany({
+          where: { id: { in: dayA.activities.map((a) => a.id) }, tripId },
+          data: { dayId: dayB.id, localDate: bDate },
+        });
+      }
+      if (dayB.activities.length) {
+        await tx.activity.updateMany({
+          where: { id: { in: dayB.activities.map((a) => a.id) }, tripId },
+          data: { dayId: dayA.id, localDate: aDate },
+        });
+      }
+      await tx.itineraryDay.update({
+        where: { id: dayA.id },
+        data: { title: dayB.title, description: dayB.description },
+      });
+      await tx.itineraryDay.update({
+        where: { id: dayB.id },
+        data: { title: dayA.title, description: dayA.description },
+      });
+      await recalculateTripCosts(tripId, tx);
+      break;
+    }
     case "UPDATE_BUDGET": {
       const budgetMinor = majorToMinor(action.payload.totalBudget);
       await tx.trip.update({
@@ -453,7 +769,7 @@ async function applyTripActionTx(tx, trip, action, route) {
       try {
         await tx.budget.updateMany({
           where: { tripId },
-          data: { totalLimitMinor: budgetMinor },
+          data: { plannedMinor: budgetMinor },
         });
       } catch {
         // Safe ignore if normalized budget row doesn't exist yet
@@ -670,13 +986,34 @@ ${!canEdit ? 'This user has VIEWER role: set "proposedAction" to null.' : ""}`;
 
     const action = proposalActionSchema.parse(msg.proposalJson);
 
-    if (action.type === "REGENERATE_DAY") {
+    if (action.type === "REGENERATE_DAY" || action.type === "CHANGE_TRANSPORT_MODE" || action.type === "UPDATE_TIMING_CONSTRAINTS") {
       await assistantRepository.claimProposalTx(prisma, msg.id, "APPLIED");
       try {
+        if (action.type === "CHANGE_TRANSPORT_MODE") {
+          const rest = (trip.transportModes || []).filter((m) => m !== action.payload.transportMode);
+          await prisma.trip.update({
+            where: { id: tripId },
+            data: { transportModes: [action.payload.transportMode, ...rest] },
+          });
+        } else if (action.type === "UPDATE_TIMING_CONSTRAINTS") {
+          const { extendDays, ...patch } = action.payload;
+          const extra = {};
+          if (extendDays) {
+            const nextEnd = new Date(trip.endDate);
+            nextEnd.setUTCDate(nextEnd.getUTCDate() + extendDays);
+            extra.endDate = nextEnd;
+            extra.localEndDate = nextEnd.toISOString().slice(0, 10);
+            extra.durationDays = trip.durationDays + extendDays;
+          }
+          await prisma.trip.update({
+            where: { id: tripId },
+            data: { ...patch, ...extra },
+          });
+        }
         await runItineraryGeneration({
           tripId,
           userId: user.id,
-          targetDayNumber: action.payload.dayNumber,
+          targetDayNumber: action.type === "REGENERATE_DAY" ? action.payload.dayNumber : null,
           proposalId: msg.id,
         });
       } catch (err) {
@@ -689,12 +1026,16 @@ ${!canEdit ? 'This user has VIEWER role: set "proposedAction" to null.' : ""}`;
     } else {
       let route = null;
       if (action.type === "OPTIMIZE_ROUTE") {
-        const day = await prisma.itineraryDay.findFirst({
-          where: { id: action.payload.dayId, tripId },
-          include: { activities: { orderBy: { sortOrder: "asc" } } },
+        const pref = trip.transportModes?.includes("WALKING") && trip.transportModes.length === 1
+          ? "WALKING"
+          : trip.transportModes?.includes("PUBLIC_TRANSPORT") || trip.transportModes?.includes("METRO")
+            ? "TRANSIT"
+            : "DRIVING";
+        route = await itineraryService.optimizeDay(tripId, user.id, {
+          dayId: action.payload.dayId,
+          mode: pref,
+          commit: false,
         });
-        if (!day) throw new NotFoundError("Day not found.");
-        route = await optimizeDayActivities(day.activities, { mode: "DRIVING" });
       }
 
       await prisma.$transaction(async (tx) => {

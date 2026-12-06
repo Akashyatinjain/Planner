@@ -56,12 +56,20 @@ export default async function TripItineraryPage({ params }) {
     totalCostMinor: normalizeBigInt(s.totalCostMinor),
   }));
 
+  const serializedTransport = trip.transportSegments.map((seg) => ({
+    ...seg,
+    estimatedFareMinor: normalizeBigInt(seg.estimatedFareMinor),
+  }));
+
   return (
     <ItineraryWorkspace
       trip={{
         id: trip.id,
+        version: trip.version,
         title: trip.title,
         originName: trip.originName,
+        originLocationType: trip.originLocationType || "HOME",
+        returnLocationName: trip.returnLocationName || "",
         destinationName: trip.destinationName,
         destinationLat: trip.destinationLat,
         destinationLng: trip.destinationLng,
@@ -69,17 +77,35 @@ export default async function TripItineraryPage({ params }) {
         endDate: trip.endDate,
         localStartDate: trip.localStartDate,
         localEndDate: trip.localEndDate,
+        originDepartureTime: trip.originDepartureTime || "",
         arrivalTime: trip.arrivalTime || "",
         departureTime: trip.departureTime || "",
+        requiredReturnDate: trip.requiredReturnDate
+          ? new Date(trip.requiredReturnDate).toISOString().slice(0, 10)
+          : "",
+        requiredReturnTime: trip.requiredReturnTime || "",
+        preferredWakeTime: trip.preferredWakeTime || "08:00",
+        preferredEndTime: trip.preferredEndTime || "21:30",
         transportModes: trip.transportModes || [],
         currency: trip.currency,
         totalBudget: Number(trip.totalBudget),
         estimatedTotalCost: Number(trip.estimatedTotalCost),
+        assumptions: Array.isArray(trip.assumptions) ? trip.assumptions : [],
       }}
       initialDays={serializedDays}
-      budgetSummary={trip.days.length ? calculateDeterministicTripBudget({ trip, days: trip.days }) : null}
+      budgetSummary={
+        trip.days.length
+          ? calculateDeterministicTripBudget({
+              trip,
+              days: trip.days,
+              accommodations: trip.accommodations,
+              transportSegments: trip.transportSegments,
+            })
+          : null
+      }
       planningNotes={planningNotes}
       accommodations={serializedStays}
+      transportSegments={serializedTransport}
       canEdit={canEdit}
       realtimeEnabled={Boolean(process.env.ABLY_API_KEY)}
       currentUser={{

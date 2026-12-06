@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { CURATED_DESTINATIONS_FALLBACK } from "@/lib/curated-destinations";
 import { placesIntegrationService } from "@/server/integrations/places/places.service";
 import { weatherIntegrationService } from "@/server/integrations/weather/weather.service";
 import { hotelsIntegrationService } from "@/server/integrations/hotels/hotels.service";
@@ -7,32 +8,62 @@ import { convertInrToTripMinor, dailyFoodMinor } from "./budget-calculator";
 import { matchesPlaceName } from "./candidate-selector";
 import { getUdaipurGuide } from "./udaipur-guide";
 
-function activityDetails(category, description, trip) {
-  const text = String(category || "");
+function inferPlaceAttributes(category, description, name = "") {
+  const combined = `${category || ""} ${description || ""} ${name || ""}`.toLowerCase();
+  const isFood = /food|catering|restaurant|cafe|dining|thali|chai|street/i.test(combined);
+  const isMuseum = /museum|gallery|castle|palace|historic|fort|heritage/i.test(combined);
+  const isTemple = /temple|shrine|mosque|church|gurudwara|monastery|spiritual/i.test(combined);
+  const isShopping = /shopping|retail|market|bazaar|mall|commercial/i.test(combined);
+  const isNature = /natural|park|nature|garden|viewpoint|beach|lake|hill|waterfall|trek|ghat/i.test(combined);
+  const isAdventure = /adventure|rafting|paragliding|kayak|safari|zipline|theme park|ropeway/i.test(combined);
+  const isIndoor = Boolean(
+    !isNature && !isAdventure && (isMuseum || isShopping || isFood || isTemple || /haveli|gallery|show|dance/i.test(combined))
+  );
+  const queueTimeMin = isFood ? 10 : isMuseum || isAdventure ? 25 : isTemple ? 20 : isShopping ? 5 : 10;
+  const bookingRequired = Boolean(isAdventure || /safari|show|dance|museum|palace|boat|ropeway/i.test(combined));
+  const anchorType = isFood ? "FOOD" : isShopping ? "SHOPPING" : "SIGHTSEEING";
+  return { isFood, isMuseum, isShopping, isNature, isAdventure, isIndoor, queueTimeMin, bookingRequired, anchorType };
+}
+
+function activityDetails(category, description, trip, name = "") {
+  const attrs = inferPlaceAttributes(category, description, name);
   const toGroupCost = (price) =>
     convertInrToTripMinor(price, trip.currency) * (Number(trip.adultsCount || 1) + Number(trip.childrenCount || 0)) / 100;
-  if (/food|catering|restaurant|cafe|dining/i.test(text)) {
+  if (attrs.isFood) {
     return {
       activityType: "FOOD",
+      anchorType: "FOOD",
+      isIndoor: true,
+      queueTimeMin: 10,
+      bookingRequired: false,
       estimatedCost: Math.round(dailyFoodMinor(trip) * 0.38) / 100,
       costBasis: "Group meal allowance included in the daily food budget.",
       description: description || "Allow time to order and eat. Check the menu, opening hours and dietary options before setting off.",
     };
   }
-  const isMuseum = /museum|gallery|castle|palace|historic|culture|history/i.test(text);
-  const isShopping = /shopping|retail|market|commercial/i.test(text);
-  const isNature = /natural|park|nature|garden|viewpoint|outdoor/i.test(text);
   return {
-    activityType: isMuseum ? "CULTURE" : isShopping ? "SHOPPING" : isNature ? "NATURE" : "SIGHTSEEING",
-    estimatedCost: toGroupCost(isMuseum ? 350 : isShopping ? 0 : 150),
-    costBasis: isShopping
+    activityType: attrs.isMuseum
+      ? "CULTURE"
+      : attrs.isShopping
+        ? "SHOPPING"
+        : attrs.isNature
+          ? "NATURE"
+          : attrs.isAdventure
+            ? "ADVENTURE"
+            : "SIGHTSEEING",
+    anchorType: attrs.anchorType,
+    isIndoor: attrs.isIndoor,
+    queueTimeMin: attrs.queueTimeMin,
+    bookingRequired: attrs.bookingRequired,
+    estimatedCost: toGroupCost(attrs.isMuseum || attrs.isAdventure ? 350 : attrs.isShopping ? 0 : 150),
+    costBasis: attrs.isShopping
       ? "Browsing allowance. Shopping purchases are optional."
       : "Group allowance based on place type. Check actual admission and extras with the venue.",
-    description: description || (isMuseum
+    description: description || (attrs.isMuseum
       ? "Start with the main exhibits, then allow time for any secondary galleries included with admission. Check last entry and whether guided tours are available."
-      : isNature
+      : attrs.isNature
         ? "Take the main public path or viewpoint and allow time for a rest and photographs. Confirm local access and trail conditions."
-        : isShopping
+        : attrs.isShopping
           ? "Browse the main stalls, compare prices and leave time to look around before buying."
           : "Use the listed address to find the main entrance. Start with the main visitor areas and confirm ticket or reservation requirements."),
   };
@@ -149,6 +180,7 @@ export async function verifyAndFetchTravelData({ trip, userId }) {
     provider: p.provider,
     name: p.canonicalName,
     address: p.formattedAddress || trip.destinationName,
+    cityName: resolvedCity || trip.destinationName.split(",")[0].trim(),
     latitude: p.latitude,
     longitude: p.longitude,
     category: p.category || "attraction",
@@ -160,33 +192,100 @@ export async function verifyAndFetchTravelData({ trip, userId }) {
     reviewCount: p.reviewCount ?? null,
     estimatedDurationMin: p.estimatedDurationMin || 75,
     accessibilitySummary: p.accessibilitySummary || null,
-    ...activityDetails(p.category || p.categories?.join(" "), p.description, trip),
+    ...activityDetails(p.category || p.categories?.join(" "), p.description, trip, p.canonicalName),
     sourceUrl: p.sourceUrl || null,
     verificationStatus: p.verificationStatus || "VERIFIED",
     sourceProvider: p.provider,
   }));
 
+  // Multi-city support: pull POIs for additionalDestinations as well
+  const extraStops = Array.isArray(trip.additionalDestinations) ? trip.additionalDestinations : [];
+  for (const rawStop of extraStops.slice(0, 4)) {
+    const stopObj = typeof rawStop === "string" ? { name: rawStop } : rawStop;
+    if (!stopObj?.name) continue;
+    let sLat = stopObj.latitude ?? null;
+    let sLng = stopObj.longitude ?? null;
+    if (sLat == null || sLng == null) {
+      const geo = await placesIntegrationService.searchDestinations(stopObj.name, { limit: 1, userId });
+      sLat = geo.results?.[0]?.latitude ?? null;
+      sLng = geo.results?.[0]?.longitude ?? null;
+    }
+    if (sLat != null && sLng != null) {
+      const extraRes = await placesIntegrationService.searchNearbyPlaces({
+        latitude: sLat,
+        longitude: sLng,
+        interests: trip.interests || [],
+        limit: 10,
+        persist: true,
+        userId,
+        tripId: trip.id,
+      });
+      const stopCity = stopObj.city || stopObj.name.split(",")[0].trim();
+      for (const [eIdx, ep] of (extraRes.places || []).entries()) {
+        liveCandidates.push({
+          candidateId: ep.id || `ext:${ep.provider}:extra:${stopCity}:${ep.externalId || eIdx}`,
+          placeReferenceId: ep.id || null,
+          externalPlaceId: ep.externalId || null,
+          provider: ep.provider,
+          name: ep.canonicalName,
+          address: ep.formattedAddress || stopObj.name,
+          cityName: stopCity,
+          latitude: ep.latitude,
+          longitude: ep.longitude,
+          category: ep.category || "attraction",
+          categories: ep.categories || [],
+          openingHoursText: ep.openingHoursText || null,
+          openingHoursJson: ep.openingHoursJson || null,
+          weeklyClosedDays: ep.weeklyClosedDays || [],
+          rating: ep.rating ?? null,
+          reviewCount: ep.reviewCount ?? null,
+          estimatedDurationMin: ep.estimatedDurationMin || 75,
+          accessibilitySummary: ep.accessibilitySummary || null,
+          ...activityDetails(ep.category || ep.categories?.join(" "), ep.description, trip, ep.canonicalName),
+          sourceUrl: ep.sourceUrl || null,
+          verificationStatus: ep.verificationStatus || "VERIFIED",
+          sourceProvider: ep.provider,
+        });
+      }
+    }
+  }
+
   const travellers = Number(trip.adultsCount || 1) + Number(trip.childrenCount || 0);
   const groupPrice = (price) => convertInrToTripMinor(price, trip.currency) * travellers / 100;
   const destinationGuide = getUdaipurGuide(trip.destinationName, groupPrice, trip.durationDays);
   const guide = destinationGuide.length ? destinationGuide : getUdaipurGuide(resolvedCity, groupPrice, trip.durationDays);
+  const effectiveCuratedDest =
+    curatedDest ||
+    CURATED_DESTINATIONS_FALLBACK.find((d) => {
+      const token = (resolvedCity || trip.destinationName.split(",")[0] || "").trim().toLowerCase();
+      return (
+        token &&
+        (String(d.name || "").toLowerCase().includes(token) ||
+          String(d.city || "").toLowerCase().includes(token))
+      );
+    }) ||
+    null;
+
   const curatedCandidates = [];
-  if (!guide.length && curatedDest) {
-    const editorialAttractions = Array.isArray(curatedDest.topAttractions)
-      ? curatedDest.topAttractions
+  if (!guide.length && effectiveCuratedDest) {
+    const editorialAttractions = Array.isArray(effectiveCuratedDest.topAttractions)
+      ? effectiveCuratedDest.topAttractions
       : [];
-    const editorialFood = Array.isArray(curatedDest.localFood) ? curatedDest.localFood : [];
+    const editorialFood = Array.isArray(effectiveCuratedDest.localFood) ? effectiveCuratedDest.localFood : [];
+    const baseLat = resolvedLat ?? effectiveCuratedDest.latitude ?? null;
+    const baseLng = resolvedLng ?? effectiveCuratedDest.longitude ?? null;
 
     curatedCandidates.push(
       ...editorialAttractions.map((item, idx) => ({
-        candidateId: `editorial:${curatedDest.id}:attr:${idx}`,
+        candidateId: `editorial:${effectiveCuratedDest.slug || effectiveCuratedDest.id || "india"}:attr:${idx}`,
         placeReferenceId: null,
         externalPlaceId: null,
         provider: "curated-editorial-guide",
         name: item.name,
-        address: `${curatedDest.name}, ${curatedDest.country}`,
-        latitude: item.latitude ?? null,
-        longitude: item.longitude ?? null,
+        address: `${effectiveCuratedDest.name}, ${effectiveCuratedDest.country || "India"}`,
+        cityName: effectiveCuratedDest.name,
+        latitude: item.latitude ?? (baseLat != null ? Number((baseLat + ((idx % 3) - 1) * 0.007).toFixed(5)) : null),
+        longitude: item.longitude ?? (baseLng != null ? Number((baseLng + (Math.floor(idx / 3) - 1) * 0.007).toFixed(5)) : null),
         category: item.category || "SIGHTSEEING",
         categories: [item.category || "SIGHTSEEING"],
         openingHoursText: null,
@@ -196,20 +295,21 @@ export async function verifyAndFetchTravelData({ trip, userId }) {
         reviewCount: null,
         estimatedDurationMin: 90,
         accessibilitySummary: null,
-        ...activityDetails(item.category, item.description, trip),
+        ...activityDetails(item.category, item.description || item.note, trip, item.name),
         sourceUrl: null,
         verificationStatus: "ESTIMATED",
         sourceProvider: "curated-editorial-guide",
       })),
       ...editorialFood.map((f, idx) => ({
-        candidateId: `editorial:${curatedDest.id}:food:${idx}`,
+        candidateId: `editorial:${effectiveCuratedDest.slug || effectiveCuratedDest.id || "india"}:food:${idx}`,
         placeReferenceId: null,
         externalPlaceId: null,
         provider: "curated-editorial-guide",
         name: `${f.name} Dining Stop`,
-        address: `${curatedDest.name}, ${curatedDest.country}`,
-        latitude: null,
-        longitude: null,
+        address: `${effectiveCuratedDest.name}, ${effectiveCuratedDest.country || "India"}`,
+        cityName: effectiveCuratedDest.name,
+        latitude: baseLat != null ? Number((baseLat + 0.003 * (idx + 1)).toFixed(5)) : null,
+        longitude: baseLng != null ? Number((baseLng - 0.003 * (idx + 1)).toFixed(5)) : null,
         category: "FOOD",
         categories: ["FOOD", "Local food"],
         openingHoursText: null,
@@ -219,7 +319,7 @@ export async function verifyAndFetchTravelData({ trip, userId }) {
         reviewCount: null,
         estimatedDurationMin: 60,
         accessibilitySummary: null,
-        ...activityDetails("FOOD", f.note, trip),
+        ...activityDetails("FOOD", f.note, trip, f.name),
         sourceUrl: null,
         verificationStatus: "ESTIMATED",
         sourceProvider: "curated-editorial-guide",

@@ -16,7 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { CURRENCIES } from "@/lib/constants";
+import { CURRENCIES, ORIGIN_LOCATION_TYPES } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
 const TRAVELLER_OPTIONS = [
@@ -29,13 +29,53 @@ const TRAVELLER_OPTIONS = [
 
 export function WizardStepBasics({ form, updateForm, durationDays, totalTravellers }) {
   const [extraDestInput, setExtraDestInput] = useState("");
+  const [extraDestNights, setExtraDestNights] = useState(1);
+  const [showCustomReturn, setShowCustomReturn] = useState(Boolean(form.returnLocationName));
 
-  function addExtraStop() {
+  function stopLabel(stop) {
+    if (typeof stop === "string") return stop;
+    if (!stop) return "";
+    return `${stop.name}${stop.nights ? ` (${stop.nights}n)` : ""}`;
+  }
+
+  function stopKey(stop) {
+    return typeof stop === "string" ? stop : stop?.name || "";
+  }
+
+  function addExtraStop(customLoc = null) {
+    const existing = form.additionalDestinations || [];
+    if (customLoc && customLoc.formatted) {
+      const exists = existing.some(
+        (d) => stopKey(d).toLowerCase() === customLoc.formatted.toLowerCase()
+      );
+      if (!exists) {
+        updateForm({
+          additionalDestinations: [
+            ...existing,
+            {
+              name: customLoc.formatted,
+              city: customLoc.city || null,
+              country: customLoc.country || null,
+              latitude: customLoc.latitude ?? null,
+              longitude: customLoc.longitude ?? null,
+              nights: Math.max(1, Number(extraDestNights) || 1),
+            },
+          ],
+        });
+      }
+      setExtraDestInput("");
+      return;
+    }
+
     const cleaned = extraDestInput.trim();
     if (!cleaned) return;
-    const existing = form.additionalDestinations || [];
-    if (!existing.includes(cleaned)) {
-      updateForm({ additionalDestinations: [...existing, cleaned] });
+    if (!existing.some((d) => stopKey(d).toLowerCase() === cleaned.toLowerCase())) {
+      updateForm({
+        additionalDestinations: [
+          ...existing,
+          { name: cleaned, nights: Math.max(1, Number(extraDestNights) || 1) },
+        ],
+      });
     }
     setExtraDestInput("");
   }
@@ -54,7 +94,24 @@ export function WizardStepBasics({ form, updateForm, durationDays, totalTravelle
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
-          <Label htmlFor="originName">Starting City *</Label>
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="originName">Starting Location *</Label>
+            <Select
+              value={form.originLocationType || "HOME"}
+              onValueChange={(val) => updateForm({ originLocationType: val })}
+            >
+              <SelectTrigger className="h-7 w-[145px] text-xs" aria-label="Starting location type">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {ORIGIN_LOCATION_TYPES.map((t) => (
+                  <SelectItem key={t.value} value={t.value}>
+                    {t.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           <LocationAutocomplete
             id="originName"
             value={form.originName}
@@ -62,12 +119,13 @@ export function WizardStepBasics({ form, updateForm, durationDays, totalTravelle
             onSelectLocation={(loc) =>
               updateForm({
                 originName: loc.formatted,
+                originCountry: loc.country || form.originCountry || "",
                 originLat: loc.latitude,
                 originLng: loc.longitude,
               })
             }
             verified={Boolean(form.originLat && form.originLng)}
-            placeholder="e.g. Mumbai, India"
+            placeholder="e.g. Home / Campus / Mumbai Central..."
           />
         </div>
 
@@ -119,43 +177,102 @@ export function WizardStepBasics({ form, updateForm, durationDays, totalTravelle
         </div>
       </div>
 
-      <div className="space-y-2">
-        <Label>Additional Destinations / Multi-City Stops</Label>
-        <div className="flex gap-2">
-          <Input
-            placeholder="Add another city (e.g. Kasol, Amritsar)..."
-            value={extraDestInput}
-            onChange={(e) => setExtraDestInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                addExtraStop();
+      <div className="space-y-2 rounded-xl border border-border/80 bg-muted/20 p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-sm font-medium">Return to a different final location?</div>
+            <p className="text-xs text-muted-foreground">
+              e.g. Leave from Home, return directly to College, Office, or Airport.
+            </p>
+          </div>
+          <Switch
+            checked={showCustomReturn}
+            onCheckedChange={(checked) => {
+              setShowCustomReturn(checked);
+              if (!checked) {
+                updateForm({ returnLocationName: "", returnLat: null, returnLng: null });
               }
             }}
           />
-          <Button type="button" variant="outline" onClick={addExtraStop} aria-label="Add stop">
+        </div>
+        {showCustomReturn && (
+          <div className="space-y-1.5 pt-1">
+            <Label htmlFor="returnLocationName">Final Return Location</Label>
+            <LocationAutocomplete
+              id="returnLocationName"
+              value={form.returnLocationName || ""}
+              onChange={(val) =>
+                updateForm({ returnLocationName: val, returnLat: null, returnLng: null })
+              }
+              onSelectLocation={(loc) =>
+                updateForm({
+                  returnLocationName: loc.formatted,
+                  returnLat: loc.latitude,
+                  returnLng: loc.longitude,
+                })
+              }
+              verified={Boolean(form.returnLat && form.returnLng)}
+              placeholder="e.g. IIT Bombay Campus, Hostel, or Airport"
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-2">
+        <Label>Additional Destinations / Multi-City Stops</Label>
+        <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+          <div className="min-w-[200px] flex-1">
+            <LocationAutocomplete
+              placeholder="Add another city (e.g. Kasol, Amritsar)..."
+              value={extraDestInput}
+              onChange={setExtraDestInput}
+              onSelectLocation={(loc) => addExtraStop(loc)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addExtraStop();
+                }
+              }}
+            />
+          </div>
+          <Input
+            type="number"
+            min="1"
+            max="30"
+            aria-label="Nights at stop"
+            value={extraDestNights}
+            onChange={(e) => setExtraDestNights(Math.max(1, Number(e.target.value) || 1))}
+            className="w-20"
+            title="Nights"
+          />
+          <Button type="button" variant="outline" onClick={() => addExtraStop()} aria-label="Add stop">
             <Plus className="h-4 w-4" />
           </Button>
         </div>
         {(form.additionalDestinations || []).length > 0 && (
           <div className="flex flex-wrap gap-2 pt-1">
-            {form.additionalDestinations.map((dest) => (
-              <Badge key={dest} variant="secondary" className="gap-1.5">
-                <MapPin className="h-3 w-3" />
-                {dest}
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateForm({
-                      additionalDestinations: form.additionalDestinations.filter((d) => d !== dest),
-                    })
-                  }
-                  aria-label={`Remove ${dest}`}
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </Badge>
-            ))}
+            {form.additionalDestinations.map((dest) => {
+              const key = stopKey(dest);
+              return (
+                <Badge key={key} variant="secondary" className="gap-1.5">
+                  <MapPin className="h-3 w-3" />
+                  {stopLabel(dest)}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateForm({
+                        additionalDestinations: form.additionalDestinations.filter(
+                          (d) => stopKey(d) !== key
+                        ),
+                      })
+                    }
+                    aria-label={`Remove ${key}`}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </Badge>
+              );
+            })}
           </div>
         )}
       </div>
@@ -183,12 +300,22 @@ export function WizardStepBasics({ form, updateForm, durationDays, totalTravelle
       </div>
 
       <ArrivalDepartureBox
+        originDepartureId="wizard-step1-origin-departure"
         arrivalId="wizard-step1-arrival"
         departureId="wizard-step1-departure"
+        requiredReturnDateId="wizard-step1-return-date"
+        requiredReturnTimeId="wizard-step1-return-time"
+        originDepartureTime={form.originDepartureTime || ""}
         arrivalTime={form.arrivalTime || ""}
         departureTime={form.departureTime || ""}
+        requiredReturnDate={form.requiredReturnDate || ""}
+        requiredReturnTime={form.requiredReturnTime || ""}
+        minReturnDate={form.startDate || ""}
+        onOriginDepartureChange={(val) => updateForm({ originDepartureTime: val })}
         onArrivalChange={(val) => updateForm({ arrivalTime: val })}
         onDepartureChange={(val) => updateForm({ departureTime: val })}
+        onRequiredReturnDateChange={(val) => updateForm({ requiredReturnDate: val })}
+        onRequiredReturnTimeChange={(val) => updateForm({ requiredReturnTime: val })}
         transportModes={form.transportModes}
         isSameDay={Boolean(form.startDate && form.endDate && form.startDate === form.endDate)}
       />

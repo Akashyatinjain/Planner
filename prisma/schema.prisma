@@ -431,6 +431,8 @@ model Trip {
   summary               String?    @db.Text
   coverImage            String?
   originName            String
+  originCountry         String?
+  originLocationType    String?
   originLat             Float?
   originLng             Float?
   destinationName       String
@@ -438,6 +440,9 @@ model Trip {
   destinationCity       String?
   destinationLat        Float?
   destinationLng        Float?
+  returnLocationName    String?
+  returnLat             Float?
+  returnLng             Float?
   additionalDestinations Json      @default("[]")
   isRoundTrip           Boolean    @default(true)
 
@@ -448,8 +453,11 @@ model Trip {
   localEndDate          String?
   flexibleDates         Boolean    @default(false)
   durationDays          Int
+  originDepartureTime   String?
   arrivalTime           String?
   departureTime         String?
+  requiredReturnDate    String?
+  requiredReturnTime    String?
 
   travellerType         String     @default("SOLO")
   adultsCount           Int        @default(1)
@@ -477,6 +485,9 @@ model Trip {
   maxDailyTravelMinutes Int?
   preferredWakeTime     String?
   preferredEndTime      String?
+  preferredSleepTime    String?
+  unavailableSlots      Json       @default("[]")
+  mealPrefs             Json       @default("{}")
   additionalInstructions String?   @db.Text
 
   status                TripStatus @default(PLANNING)
@@ -625,6 +636,12 @@ model ItineraryDay {
   title                  String
   description            String?           @db.Text
   estimatedCost          Decimal           @default(0) @db.Decimal(12, 2)
+  estimatedCostMinor     BigInt            @default(0)
+  dayType                String            @default("SIGHTSEEING")
+  baseStayName           String?
+  baseStayLat            Float?
+  baseStayLng            Float?
+  weatherRisk            String?
   estimatedTravelTimeMin Int               @default(0)
   routeDistanceKm        Float             @default(0)
   routeDurationMin       Int               @default(0)
@@ -651,6 +668,8 @@ model Activity {
   title                 String
   description           String?            @db.Text
   activityType          String             @default("SIGHTSEEING")
+  anchorType            String?
+  priority              String             @default("RECOMMENDED")
   placeId               String?
   locationName          String
   address               String?
@@ -659,11 +678,15 @@ model Activity {
   localDate             String?
   startTime             String?
   endTime               String?
+  actualStartTime       String?
+  actualEndTime         String?
   startMinute           Int?
   endMinute             Int?
   durationMinutes       Int                @default(60)
+  queueTimeMin          Int                @default(0)
   estimatedCost         Decimal            @default(0) @db.Decimal(12, 2)
   estimatedCostMinor    BigInt             @default(0)
+  travelCostMinor       BigInt             @default(0)
   currency              String             @default("INR")
   costBasis             String?
   transportationMode    String?
@@ -671,7 +694,11 @@ model Activity {
   travelTimeFromPrevMin Int?
   openingHours          String?
   openingHoursStatus    VerificationStatus @default(UNVERIFIED)
+  bookingRequired       Boolean            @default(false)
   bookingUrl            String?
+  alternatives          Json               @default("[]")
+  isIndoor              Boolean            @default(false)
+  delayMinutes          Int                @default(0)
   sourceReferences      Json               @default("[]")
   verificationStatus    VerificationStatus @default(ESTIMATED)
   imageUrl              String?
@@ -733,6 +760,10 @@ model Accommodation {
   longitude          Float?
   checkInDate        DateTime
   checkOutDate       DateTime
+  checkInTime        String             @default("14:00")
+  checkOutTime       String             @default("11:00")
+  breakfastIncluded  Boolean            @default(false)
+  luggageStorage     Boolean            @default(true)
   nights             Int                @default(1)
   roomsRequired      Int                @default(1)
   nightlyRateMinor   BigInt             @default(0)
@@ -758,24 +789,35 @@ model Accommodation {
 model TransportSegment {
   id                 String             @id @default(uuid())
   tripId             String
+  dayNumber          Int?
   legType            TransportLegType   @default(LOCAL)
   mode               String             @default("TRAIN")
   carrierName        String?
   serviceNumber      String?
   originName         String
   originCode         String?
+  originLat          Float?
+  originLng          Float?
   destinationName    String
   destinationCode    String?
+  destinationLat     Float?
+  destinationLng     Float?
+  boardingPoint      String?
+  droppingPoint      String?
   departAtUtc        DateTime?
   arriveAtUtc        DateTime?
   timezone           String?
+  checkInLeadMin     Int                @default(45)
+  delayMinutes       Int                @default(0)
   isOvernight        Boolean            @default(false)
   estimatedFareMinor BigInt             @default(0)
   isPerPerson        Boolean            @default(true)
   currency           String             @default("INR")
   sourceProvider     String             @default("ESTIMATE")
   externalId         String?
+  bookingPlatform    String?
   bookingUrl         String?
+  alternatives       Json               @default("[]")
   verificationStatus VerificationStatus @default(UNVERIFIED)
   isConfirmed        Boolean            @default(false)
   notes              String?            @db.Text
@@ -978,12 +1020,16 @@ model Vote {
 }
 
 model PackingItem {
-  id           String   @id @default(cuid())
-  tripId       String
-  label        String
-  category     String   @default("Essentials")
-  isPacked     Boolean  @default(false)
-  assignedToId String?
+  id              String   @id @default(cuid())
+  tripId          String
+  label           String
+  category        String   @default("Essentials")
+  quantity        Int      @default(1)
+  priority        String   @default("MANDATORY")
+  isPacked        Boolean  @default(false)
+  isAutoGenerated Boolean  @default(false)
+  notes           String?
+  assignedToId    String?
   createdById  String
   createdAt    DateTime @default(now())
 

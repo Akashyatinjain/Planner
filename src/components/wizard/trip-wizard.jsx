@@ -105,6 +105,14 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
         toast.error("Leaving time must be later than destination arrival time on a single-day trip.");
         return false;
       }
+      if (
+        form.requiredReturnDate &&
+        form.startDate &&
+        new Date(form.requiredReturnDate) < new Date(form.startDate)
+      ) {
+        toast.error("Final return deadline date cannot be earlier than departure date.");
+        return false;
+      }
       if (Number(form.adultsCount) < 1) {
         toast.error("At least 1 adult traveller is required.");
         return false;
@@ -134,7 +142,17 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
   }
 
   async function saveTripRecord(status = "DRAFT") {
-    const payload = { ...form, title: form.title?.trim() || undefined, status };
+    const payload = {
+      ...form,
+      title: form.title?.trim() || undefined,
+      returnLocationName: form.returnLocationName?.trim() || null,
+      originDepartureTime: form.originDepartureTime || null,
+      arrivalTime: form.arrivalTime || null,
+      departureTime: form.departureTime || null,
+      requiredReturnDate: form.requiredReturnDate || null,
+      requiredReturnTime: form.requiredReturnTime || null,
+      status,
+    };
 
     if (draftTripId) {
       const { data } = await apiRequest(`/api/v1/trips/${draftTripId}`, {

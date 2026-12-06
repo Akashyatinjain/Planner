@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/select";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ArrivalDepartureBox } from "@/features/trips/components/arrival-departure-box";
-import { CURRENCIES } from "@/lib/constants";
+import { CURRENCIES, ORIGIN_LOCATION_TYPES } from "@/lib/constants";
 
 export function TripSettingsForm({ trip, role }) {
   const router = useRouter();
@@ -32,10 +32,18 @@ export function TripSettingsForm({ trip, role }) {
   const [pace, setPace] = useState(trip.pace);
   const [currency, setCurrency] = useState(trip.currency);
   const [totalBudget, setTotalBudget] = useState(String(trip.totalBudget));
+  const [originLocationType, setOriginLocationType] = useState(trip.originLocationType || "HOME");
+  const [originName, setOriginName] = useState(trip.originName || "");
+  const [returnLocationName, setReturnLocationName] = useState(trip.returnLocationName || "");
   const [startDate, setStartDate] = useState(new Date(trip.startDate).toISOString().split("T")[0]);
   const [endDate, setEndDate] = useState(new Date(trip.endDate).toISOString().split("T")[0]);
+  const [originDepartureTime, setOriginDepartureTime] = useState(trip.originDepartureTime || "");
   const [arrivalTime, setArrivalTime] = useState(trip.arrivalTime || "");
   const [departureTime, setDepartureTime] = useState(trip.departureTime || "");
+  const [requiredReturnDate, setRequiredReturnDate] = useState(
+    trip.requiredReturnDate ? new Date(trip.requiredReturnDate).toISOString().split("T")[0] : ""
+  );
+  const [requiredReturnTime, setRequiredReturnTime] = useState(trip.requiredReturnTime || "");
   const [saving, setSaving] = useState(false);
 
   const [shareEnabled, setShareEnabled] = useState(Boolean(trip.shareEnabled));
@@ -59,8 +67,14 @@ export function TripSettingsForm({ trip, role }) {
           totalBudget: Number(totalBudget),
           startDate,
           endDate,
+          originLocationType,
+          originName: originName.trim() || trip.originName,
+          returnLocationName: returnLocationName.trim() || null,
+          originDepartureTime: originDepartureTime || null,
           arrivalTime: arrivalTime || null,
           departureTime: departureTime || null,
+          requiredReturnDate: requiredReturnDate || null,
+          requiredReturnTime: requiredReturnTime || null,
           expectedVersion: trip.version,
         }),
       });
@@ -228,13 +242,64 @@ export function TripSettingsForm({ trip, role }) {
               </div>
             </div>
 
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label>Origin Type</Label>
+                <Select
+                  value={originLocationType}
+                  onValueChange={setOriginLocationType}
+                  disabled={!canEdit}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ORIGIN_LOCATION_TYPES.map((t) => (
+                      <SelectItem key={t.value} value={t.value}>
+                        {t.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="settings-origin-name">Starting Location</Label>
+                <Input
+                  id="settings-origin-name"
+                  value={originName}
+                  onChange={(e) => setOriginName(e.target.value)}
+                  disabled={!canEdit}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="settings-return-name">Final Return Location (if different)</Label>
+                <Input
+                  id="settings-return-name"
+                  placeholder="Same as starting location"
+                  value={returnLocationName}
+                  onChange={(e) => setReturnLocationName(e.target.value)}
+                  disabled={!canEdit}
+                />
+              </div>
+            </div>
+
             <ArrivalDepartureBox
+              originDepartureId="settings-origin-departure-time"
               arrivalId="settings-arrival-time"
               departureId="settings-departure-time"
+              requiredReturnDateId="settings-return-date"
+              requiredReturnTimeId="settings-return-time"
+              originDepartureTime={originDepartureTime}
               arrivalTime={arrivalTime}
               departureTime={departureTime}
+              requiredReturnDate={requiredReturnDate}
+              requiredReturnTime={requiredReturnTime}
+              minReturnDate={startDate}
+              onOriginDepartureChange={setOriginDepartureTime}
               onArrivalChange={setArrivalTime}
               onDepartureChange={setDepartureTime}
+              onRequiredReturnDateChange={setRequiredReturnDate}
+              onRequiredReturnTimeChange={setRequiredReturnTime}
               transportModes={trip.transportModes}
               isSameDay={Boolean(startDate && endDate && startDate === endDate)}
               disabled={!canEdit}

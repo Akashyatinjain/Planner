@@ -26,14 +26,15 @@ export function selectAndClusterCandidates({
   excludedActivities = [],
   targetDayNumber = null,
   lockedStopCounts = new Map(),
+  dayPlans = [],
 }) {
   const avoidTokens = (trip.placesToAvoid || []).map((x) => x.toLowerCase().trim()).filter(Boolean);
   const mustVisitTokens = (trip.mustVisit || []).map((x) => x.toLowerCase().trim()).filter(Boolean);
   const interests = (trip.interests || []).map((x) => x.toLowerCase().trim());
   const dietary = (trip.dietaryPrefs || []).map((x) => x.toLowerCase().trim());
-  const needsAccessible = Boolean(
-    trip.accessibilityNeeds && trip.accessibilityNeeds.trim().length > 2
-  );
+  const accessibilityLower = String(trip.accessibilityNeeds || "").toLowerCase();
+  const needsStepFree = /wheelchair|step-free|senior|knee|elder|mobility/i.test(accessibilityLower);
+  const dayPlanByNum = new Map((dayPlans || []).map((d) => [d.dayNumber, d]));
 
   // 1. Deduplicate by externalPlaceId or close proximity (<120m with similar name)
   const deduped = [];
@@ -103,12 +104,18 @@ export function selectAndClusterCandidates({
     if (cand.verificationStatus === "VERIFIED") score += 20;
     if (cand.openingHoursText || cand.openingHoursJson) score += 10;
     if (typeof cand.rating === "number") score += cand.rating * 5;
-    if (needsAccessible && cand.accessibilitySummary) score += 25;
+    if (needsStepFree) {
+      if (cand.accessibilitySummary) score += 30;
+      if (/trek|hike|steep|climb|ropeway|zip/i.test(haystack) && !isMustVisit) {
+        score -= 45;
+      }
+    }
     if (cand.district) score += 70;
 
     return {
       ...cand,
       isMustVisit,
+      priority: isMustVisit ? "MUST_VISIT" : score >= 55 ? "RECOMMENDED" : "OPTIONAL",
       selectionScore: score,
       originalOrder,
     };
@@ -180,16 +187,42 @@ export function selectAndClusterCandidates({
   const baseCount = Math.floor(total / buckets.length);
   const extraDays = total % buckets.length;
   for (const [index, bucket] of buckets.entries()) {
+    const plan = dayPlanByNum.get(bucket.dayNumber);
+    if (plan?.cityName && !bucket.title) {
+      bucket.cityName = plan.cityName;
+    }
     const targetCount = Math.min(capacity(bucket), baseCount + (index < extraDays ? 1 : 0));
     while (bucket.places.length < targetCount && pool.length) {
-      const anchor = bucket.places[0];
-      if (anchor)
-        pool.sort(
-          (a, b) => nearby(a, anchor) - nearby(b, anchor) || b.selectionScore - a.selectionScore
-        );
+      const anchor = bucket.places[0] || (plan?.latitude != null ? plan : null);
+      if (anchor) {
+        pool.sort((a, b) => {
+          const cityBonusA = plan?.cityName && a.cityName && a.cityName.toLowerCase() === plan.cityName.toLowerCase() ? -500 : 0;
+          const cityBonusB = plan?.cityName && b.cityName && b.cityName.toLowerCase() === plan.cityName.toLowerCase() ? -500 : 0;
+          return cityBonusA - cityBonusB || nearby(a, anchor) - nearby(b, anchor) || b.selectionScore - a.selectionScore;
+        });
+      }
       bucket.places.push(pool.shift());
     }
     bucket.places.sort((a, b) => (a.visitWindowStart ?? 13 * 60) - (b.visitWindowStart ?? 13 * 60));
+  }
+
+  // Attach up to 2 backup alternatives per selected stop (prioritizing indoor alternatives too)
+  const unselected = scored.filter((cand) => !assigned.has(cand));
+  for (const bucket of buckets) {
+    bucket.places = bucket.places.map((stop) => {
+      const backups = unselected
+        .filter((u) => u.candidateId !== stop.candidateId && (u.isIndoor || u.activityType === stop.activityType))
+        .slice(0, 2)
+        .map((u) => ({
+          title: u.name,
+          reason: u.isIndoor ? "Indoor weather / crowd backup" : "Alternative nearby experience",
+          estimatedCost: u.estimatedCost || 0,
+          estimatedDurationMin: u.estimatedDurationMin || 60,
+          isIndoor: Boolean(u.isIndoor),
+          locationName: u.address || u.cityName || "",
+        }));
+      return { ...stop, alternatives: backups };
+    });
   }
 
   const selected = buckets.flatMap((bucket) => bucket.places);

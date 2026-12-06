@@ -195,29 +195,79 @@ export function scheduleDayTimeline({
   trip,
   travelBetween = null,
   mode = "DRIVING",
+  journeyPlan = null,
+  cityName = null,
 }) {
   const arrivalMin = dayNumber === 1 ? parseTimeToMinutes(trip.arrivalTime) : null;
   const departureMin = dayNumber === daysCount ? parseTimeToMinutes(trip.departureTime) : null;
   const airportTransfer = trip.transportModes?.includes("FLIGHT");
   const wakeMin = Math.max(
     parseTimeToMinutes(trip.preferredWakeTime) ?? 8 * 60 + 30,
-    arrivalMin == null ? 0 : arrivalMin + (airportTransfer ? 90 : 45)
+    dayNumber === 1 && journeyPlan?.day1AvailableStartMin != null
+      ? journeyPlan.day1AvailableStartMin
+      : arrivalMin == null
+        ? 0
+        : arrivalMin + (airportTransfer ? 90 : 45)
   );
   const preferredEnd =
     parseTimeToMinutes(trip.preferredEndTime) ??
     (trip.pace === "RELAXED" ? 20 * 60 + 30 : 21 * 60 + 30);
+  const journeyCutoff =
+    journeyPlan && dayNumber === journeyPlan.returnDepartDayNumber
+      ? journeyPlan.lastDaySightseeingCutoffMin
+      : null;
   const maxEndMin = Math.min(
     preferredEnd,
+    journeyCutoff ?? preferredEnd,
     departureMin == null ? preferredEnd : departureMin - (airportTransfer ? 150 : 60)
   );
   const restBufferMin = trip.pace === "RELAXED" ? 20 : trip.pace === "PACKED" ? 5 : 10;
-  const locked = stops
-    .filter((stop) => stop.isLocked)
+
+  // Merge user-locked stops, unavailable personal slots, and Door-to-Door logistics anchors for this day
+  const blockedAnchors = (Array.isArray(trip.unavailableSlots) ? trip.unavailableSlots : [])
+    .filter((slot) => !slot.dayNumber || Number(slot.dayNumber) === dayNumber)
+    .map((slot, idx) => ({
+      candidateId: `blocked:${dayNumber}:${idx}`,
+      title: slot.label || "Unavailable / Personal Commitment",
+      description: "Blocked time window per your schedule; no travel activities placed here.",
+      activityType: "RELAXATION",
+      anchorType: "PERSONAL_BLOCK",
+      priority: "MUST_VISIT",
+      startTime: slot.startTime,
+      endTime: slot.endTime,
+      locationName: "Personal schedule",
+      isLocked: true,
+      isIndoor: true,
+      estimatedCost: 0,
+      costBasis: "No activity cost during blocked personal hours.",
+    }));
+
+  const logisticsForDay = (journeyPlan?.dayLogistics?.get(dayNumber) || []).map((item) => ({
+    ...item,
+    startTime: formatMinutesToTime(item.startMinute),
+    endTime: formatMinutesToTime(item.endMinute),
+    durationMinutes: Math.max(15, item.endMinute - item.startMinute),
+  }));
+
+  const combinedLockedInput = [
+    ...stops.filter((stop) => stop.isLocked),
+    ...blockedAnchors,
+    ...logisticsForDay,
+  ];
+
+  const locked = combinedLockedInput
     .map((stop) => {
-      const startMinute = parseTimeToMinutes(stop.startTime) ?? 9 * 60;
+      const startMinute = stop.startMinute ?? parseTimeToMinutes(stop.startTime) ?? 9 * 60;
       const endMinute =
-        parseTimeToMinutes(stop.endTime) ?? startMinute + (stop.durationMinutes || 60);
-      return { ...stop, startMinute, endMinute };
+        stop.endMinute ?? parseTimeToMinutes(stop.endTime) ?? startMinute + (stop.durationMinutes || 60);
+      return {
+        ...stop,
+        startMinute,
+        endMinute,
+        startTime: stop.startTime || formatMinutesToTime(startMinute),
+        endTime: stop.endTime || formatMinutesToTime(endMinute),
+        durationMinutes: stop.durationMinutes || Math.max(15, endMinute - startMinute),
+      };
     })
     .sort((a, b) => a.startMinute - b.startMinute);
   const scheduled = [];
@@ -230,8 +280,10 @@ export function scheduleDayTimeline({
     (stop) => stop.activityType === "FOOD" && stop.startMinute >= 690 && stop.startMinute < 900
   );
 
-  const destination = trip.destinationCity || (trip.destinationName || "Destination").split(",")[0];
+  const destination = cityName || trip.destinationCity || (trip.destinationName || "Destination").split(",")[0];
   const isUdaipur = /^udaipur\b/i.test(destination);
+  const mealPrefs = trip.mealPrefs && typeof trip.mealPrefs === "object" ? trip.mealPrefs : {};
+  const baseStay = journeyPlan?.baseStay || null;
   const dietaryPrefs = (trip.dietaryPrefs || [])
     .filter((pref) => pref !== "No Restrictions")
     .join(", ");
@@ -253,29 +305,81 @@ export function scheduleDayTimeline({
     title,
     description,
     activityType,
+    anchorType = null,
+    priority = "RECOMMENDED",
+    isIndoor = true,
     startMinute,
     endMinute,
     estimatedCost,
     costBasis,
     locationName = destination,
+    address = null,
+    latitude = null,
+    longitude = null,
   }) {
     scheduled.push({
       title,
       description,
       activityType,
+      anchorType: anchorType || activityType,
+      priority,
+      isIndoor,
+      queueTimeMin: 0,
+      bookingRequired: false,
       startMinute,
       endMinute,
       estimatedCost,
       costBasis,
       locationName,
-      latitude: null,
-      longitude: null,
+      address: address || locationName,
+      latitude,
+      longitude,
       verificationStatus: "ESTIMATED",
       sourceReferences: [],
     });
   }
 
-  function meal(startMinute, dinner = false) {
+  function meal(startMinute, kind = "LUNCH") {
+    if (kind === "BREAKFAST") {
+      const included = baseStay?.breakfastIncluded;
+      addBlock({
+        title: `Breakfast${included ? " at Stay" : ` in ${destination}`}`,
+        description:
+          (included
+            ? "Start the day with breakfast at your accommodation before local departures."
+            : "Pick a well-rated local breakfast spot or cafe near your stay before sightseeing.") +
+          dietaryNote,
+        activityType: "FOOD",
+        anchorType: "MEAL",
+        startMinute,
+        endMinute: startMinute + (mealPrefs.breakfast === "QUICK" ? 30 : 40),
+        estimatedCost: included ? 0 : Math.round(dailyFoodMinor(trip) * 0.18) / 100,
+        costBasis: included
+          ? "Breakfast allowance included with accommodation."
+          : "Morning meal allowance included in daily food budget.",
+        locationName: baseStay?.name || destination,
+        address: baseStay?.address || destination,
+        latitude: baseStay?.latitude ?? null,
+        longitude: baseStay?.longitude ?? null,
+      });
+      return;
+    }
+    if (kind === "SNACKS") {
+      addBlock({
+        title: `Evening Tea & Snacks in ${destination}`,
+        description:
+          "Unwind with local tea/coffee or regional street snacks between afternoon and evening highlights." +
+          dietaryNote,
+        activityType: "FOOD",
+        anchorType: "MEAL",
+        startMinute,
+        endMinute: startMinute + 30,
+        estimatedCost: Math.round(dailyFoodMinor(trip) * 0.1) / 100,
+        costBasis: "Light refreshment allowance included in daily food budget.",
+      });
+      return;
+    }
+    const dinner = kind === "DINNER";
     const description = isUdaipur
       ? dinner
         ? "Choose a restaurant near your last stop or stay. A Mewari thali is a practical option for trying several local dishes in one meal."
@@ -285,9 +389,10 @@ export function scheduleDayTimeline({
       title: dinner ? `Dinner in ${destination}` : `Lunch in ${destination}`,
       description: description + dietaryNote,
       activityType: "FOOD",
+      anchorType: "MEAL",
       startMinute,
-      endMinute: startMinute + (dinner ? 55 : 45),
-      estimatedCost: Math.round(dailyFoodMinor(trip) * (dinner ? 0.42 : 0.38)) / 100,
+      endMinute: startMinute + (dinner ? (mealPrefs.dinner === "QUICK" ? 40 : 55) : mealPrefs.lunch === "SITDOWN" ? 55 : 45),
+      estimatedCost: Math.round(dailyFoodMinor(trip) * (dinner ? 0.38 : 0.32)) / 100,
       costBasis: "Group meal allowance included in the daily food budget.",
     });
   }
@@ -336,6 +441,7 @@ export function scheduleDayTimeline({
     );
     if (
       !lunchCovered &&
+      mealPrefs.lunch !== "SKIP" &&
       !foodStop &&
       start + duration > 13 * 60 &&
       lunchStart <= 14 * 60 &&
@@ -347,7 +453,7 @@ export function scheduleDayTimeline({
           restBufferMin <=
           locked[lockedIndex].startMinute)
     ) {
-      meal(lunchStart);
+      meal(lunchStart, "LUNCH");
       lunchCovered = true;
       start = startAfterLunch;
     }
@@ -370,6 +476,9 @@ export function scheduleDayTimeline({
 
     const end = start + Math.min(duration, available);
     if (foodStop && start >= 690 && start < 900) lunchCovered = true;
+    const stopLat = stop.latitude ?? null;
+    const stopLng = stop.longitude ?? null;
+
     scheduled.push({
       ...transfer,
       candidateId: stop.candidateId || null,
@@ -380,9 +489,17 @@ export function scheduleDayTimeline({
         stop.description ||
         `Visit ${stop.name || stop.title}. Allow time for entry and check the available visitor areas before starting.`,
       activityType: stop.activityType || (foodStop ? "FOOD" : "SIGHTSEEING"),
+      anchorType: stop.anchorType || (foodStop ? "FOOD" : "SIGHTSEEING"),
+      priority: stop.priority || (stop.isMustVisit ? "MUST_VISIT" : "RECOMMENDED"),
+      queueTimeMin: stop.queueTimeMin ?? 0,
+      bookingRequired: Boolean(stop.bookingRequired),
+      isIndoor: Boolean(stop.isIndoor),
+      alternatives: Array.isArray(stop.alternatives) ? stop.alternatives : [],
+      travelCostMinor: stop.travelCostMinor ?? 0,
       locationName: stop.address || stop.locationName || destination,
-      latitude: stop.latitude ?? null,
-      longitude: stop.longitude ?? null,
+      address: stop.address || stop.locationName || destination,
+      latitude: stopLat,
+      longitude: stopLng,
       startMinute: start,
       endMinute: end,
       estimatedCost: stop.estimatedCost ?? 0,
@@ -399,6 +516,7 @@ export function scheduleDayTimeline({
       notes:
         [
           hours.warning,
+          stop.queueTimeMin ? `Estimated queue/entry buffer: ~${stop.queueTimeMin} min.` : null,
           stop.notes,
           previousStop && transfer.distanceFromPrevKm == null
             ? "Transfer time is an allowance. Confirm the route locally."
@@ -427,13 +545,34 @@ export function scheduleDayTimeline({
     return start + duration <= end ? start : null;
   }
 
-  if (!lunchCovered) {
-    const lunch = openWindow(12 * 60, 15 * 60, 45);
-    if (lunch != null) meal(lunch);
+  if (
+    mealPrefs.breakfast !== "SKIP" &&
+    wakeMin < 10 * 60 + 15 &&
+    !scheduled.some((stop) => stop.activityType === "FOOD" && stop.startMinute < 11 * 60)
+  ) {
+    const breakfastDur = mealPrefs.breakfast === "QUICK" ? 30 : 40;
+    const breakfast = openWindow(wakeMin, 10 * 60 + 30, breakfastDur);
+    if (breakfast != null) meal(breakfast, "BREAKFAST");
   }
-  if (!scheduled.some((stop) => stop.activityType === "FOOD" && stop.startMinute >= 17 * 60)) {
-    const dinner = openWindow(18 * 60, maxEndMin, 55);
-    if (dinner != null) meal(dinner, true);
+  if (!lunchCovered && mealPrefs.lunch !== "SKIP") {
+    const lunch = openWindow(12 * 60, 15 * 60, 45);
+    if (lunch != null) meal(lunch, "LUNCH");
+  }
+  if (
+    mealPrefs.snacks !== "SKIP" &&
+    maxEndMin >= 18 * 60 &&
+    !scheduled.some((stop) => stop.activityType === "FOOD" && stop.startMinute >= 15 * 60 + 30 && stop.startMinute < 18 * 60)
+  ) {
+    const snacks = openWindow(16 * 60, 17 * 60 + 45, 30);
+    if (snacks != null) meal(snacks, "SNACKS");
+  }
+  if (
+    mealPrefs.dinner !== "SKIP" &&
+    maxEndMin >= 18 * 60 + 30 &&
+    !scheduled.some((stop) => stop.activityType === "FOOD" && stop.startMinute >= 17 * 60 + 30)
+  ) {
+    const dinner = openWindow(18 * 60, maxEndMin, mealPrefs.dinner === "QUICK" ? 40 : 55);
+    if (dinner != null) meal(dinner, "DINNER");
   }
   if (
     daysCount > 1 &&
@@ -441,33 +580,71 @@ export function scheduleDayTimeline({
     (dayNumber === 1 || dayNumber === daysCount)
   ) {
     const arrival = dayNumber === 1;
-    const time = openWindow(arrival ? 14 * 60 : wakeMin, arrival ? 18 * 60 : 11 * 60, 30, 10);
+    const time = openWindow(
+      arrival ? Math.max(12 * 60, arrivalMin != null ? arrivalMin + 30 : 14 * 60) : wakeMin,
+      arrival ? Math.min(maxEndMin, 21 * 60) : Math.min(maxEndMin, 11 * 60 + 30),
+      30,
+      10
+    );
     if (time != null) {
       addBlock({
-        title: arrival ? "Hotel check-in and luggage drop" : "Hotel check-out and luggage storage",
+        title: arrival ? "Hotel check-in & freshen up" : "Hotel check-out & luggage storage",
         description: arrival
-          ? "Allow time for check-in or a luggage drop. Confirm your property's check-in time and transfer from the station or airport."
-          : "Settle room extras and ask about luggage storage before setting off. Confirm pickup time and allow a separate buffer for your departure.",
+          ? "Complete check-in or luggage drop, washroom refresh, and settle in before local sightseeing."
+          : "Settle room extras and store luggage cleanly ahead of your return departure.",
         activityType: "ACCOMMODATION",
+        anchorType: arrival ? "CHECK_IN" : "CHECK_OUT",
+        priority: "MUST_VISIT",
+        isIndoor: true,
         startMinute: time,
         endMinute: time + 30,
         estimatedCost: 0,
         costBasis: "Included in the accommodation estimate.",
-        locationName: "Your accommodation",
+        locationName: baseStay?.name || "Your accommodation",
+        address: baseStay?.address || destination,
+        latitude: baseStay?.latitude ?? null,
+        longitude: baseStay?.longitude ?? null,
+      });
+    }
+  }
+
+  if (
+    mealPrefs.includeRestBreak !== false &&
+    trip.pace !== "PACKED" &&
+    daysCount >= 2 &&
+    !scheduled.some((s) => s.activityType === "RELAXATION")
+  ) {
+    const restStart = openWindow(14 * 60 + 30, 16 * 60 + 30, 30, 10);
+    if (restStart != null) {
+      addBlock({
+        title: "Midday rest & hydration break",
+        description:
+          "Short recharge break at your accommodation or shaded cafe to beat peak afternoon heat/crowds.",
+        activityType: "RELAXATION",
+        anchorType: "REST",
+        priority: "OPTIONAL",
+        isIndoor: true,
+        startMinute: restStart,
+        endMinute: restStart + 30,
+        estimatedCost: 0,
+        costBasis: "Built-in human recovery buffer.",
+        locationName: baseStay?.name || destination,
+        address: baseStay?.address || destination,
       });
     }
   }
 
   if (!scheduled.some((stop) => stop.candidateId || stop.isLocked)) {
-    const time = openWindow(wakeMin, maxEndMin, 75);
+    const time = openWindow(wakeMin, maxEndMin, Math.min(75, Math.max(30, maxEndMin - wakeMin)));
     if (time != null) {
       addBlock({
         title: `Flexible exploration time in ${destination}`,
         description:
           "Ask your accommodation or the local tourism office for a nearby walk or open visitor site. Use this time for a short outing or a rest if access needs checking.",
         activityType: "RELAXATION",
+        anchorType: "REST",
         startMinute: time,
-        endMinute: time + 75,
+        endMinute: time + Math.min(75, Math.max(30, maxEndMin - wakeMin)),
         estimatedCost: 0,
         costBasis: "Unpriced flexible time. Any admission or purchases are optional.",
       });
@@ -478,6 +655,14 @@ export function scheduleDayTimeline({
     dayNumber,
     localDate,
     timezone,
+    dayType:
+      dayNumber === 1
+        ? "ARRIVAL"
+        : dayNumber === daysCount
+          ? "DEPARTURE"
+          : journeyPlan && dayNumber === journeyPlan.returnDepartDayNumber
+            ? "DEPARTURE"
+            : "EXPLORE",
     skipped,
     activities: scheduled
       .sort((a, b) => a.startMinute - b.startMinute)

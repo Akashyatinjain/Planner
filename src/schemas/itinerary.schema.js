@@ -4,8 +4,10 @@ import { clockTime } from "@/schemas/trip.schema";
 
 export const itineraryGenerateSchema = z.object({
   dayNumber: z.number().int().min(1).nullable().optional(),
+  originDepartureTime: clockTime,
   arrivalTime: clockTime,
   departureTime: clockTime,
+  requiredReturnTime: clockTime,
 });
 
 export const itineraryPatchSchema = z.object({
@@ -60,7 +62,18 @@ export const activityUpdateSchema = z.object({
   notes: z.string().max(2000).nullable().optional(),
   isCompleted: z.boolean().optional(),
   isLocked: z.boolean().optional(),
+  delayMinutes: z.coerce.number().int().min(-180).max(600).optional(),
+  actualStartTime: clockTime,
+  actualEndTime: clockTime,
   bookingUrl: optionalSafeExternalUrlSchema,
+  expectedVersion: z.number().int().optional(),
+});
+
+export const itineraryDelaySchema = z.object({
+  dayId: z.string().min(1),
+  fromActivityId: z.string().min(1).optional(),
+  delayMinutes: z.coerce.number().int().min(-120).max(360),
+  reason: z.string().trim().max(240).optional(),
   expectedVersion: z.number().int().optional(),
 });
 

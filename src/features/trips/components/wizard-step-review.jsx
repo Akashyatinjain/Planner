@@ -57,12 +57,13 @@ export function WizardStepReview({
             </button>
           </div>
           <p>
-            <strong>Origin:</strong> {form.originName}
+            <strong>Origin:</strong> {form.originName} ({form.originLocationType || "HOME"})
+            {form.returnLocationName ? ` → Return to ${form.returnLocationName}` : ""}
           </p>
           <p>
             <strong>Destination:</strong> {form.destinationName}
             {(form.additionalDestinations || []).length > 0
-              ? ` (+${form.additionalDestinations.join(", ")})`
+              ? ` (+${form.additionalDestinations.map((d) => (typeof d === "string" ? d : d.name)).join(", ")})`
               : ""}
           </p>
           <p>
@@ -70,8 +71,12 @@ export function WizardStepReview({
             {form.flexibleDates ? ", flexible" : ""})
           </p>
           <p>
-            <strong>Destination Arrival / Leaving:</strong>{" "}
-            {form.arrivalTime || "Flexible arrival"} → {form.departureTime || "Flexible departure"}
+            <strong>Door-to-Door Schedule:</strong>{" "}
+            {form.originDepartureTime ? `Leave origin ${form.originDepartureTime} • ` : ""}
+            Reach {form.arrivalTime || "Flexible"} → Leave {form.departureTime || "Flexible"}
+            {form.requiredReturnTime
+              ? ` • Back by ${form.requiredReturnDate || form.endDate} ${form.requiredReturnTime}`
+              : ""}
           </p>
           <p>
             <strong>Party:</strong> {form.adultsCount} adults, {form.childrenCount} children (
@@ -118,7 +123,7 @@ export function WizardStepReview({
           </div>
           <p>
             <strong>Pace:</strong> {form.pace} • <strong>Hours:</strong> {form.preferredWakeTime} –{" "}
-            {form.preferredEndTime || "21:30"}
+            {form.preferredEndTime || "21:30"} (Sleep {form.preferredSleepTime || "22:30"})
           </p>
           <p>
             <strong>Interests:</strong> {(form.interests || []).join(", ") || "General sightseeing"}
@@ -126,6 +131,12 @@ export function WizardStepReview({
           {(form.dietaryPrefs || []).length > 0 && (
             <p>
               <strong>Dietary:</strong> {form.dietaryPrefs.join(", ")}
+            </p>
+          )}
+          {(form.unavailableSlots || []).length > 0 && (
+            <p>
+              <strong>Blocked Commitments:</strong>{" "}
+              {form.unavailableSlots.map((s) => `${s.label} (${s.startTime}–${s.endTime})`).join(", ")}
             </p>
           )}
           {(form.existingReservations || []).length > 0 && (
@@ -138,17 +149,27 @@ export function WizardStepReview({
       </div>
 
       <ArrivalDepartureBox
+        originDepartureId="review-origin-departure-time"
         arrivalId="review-arrival-time"
         departureId="review-departure-time"
+        requiredReturnDateId="review-return-date"
+        requiredReturnTimeId="review-return-time"
+        originDepartureTime={form.originDepartureTime || ""}
         arrivalTime={form.arrivalTime || ""}
         departureTime={form.departureTime || ""}
+        requiredReturnDate={form.requiredReturnDate || ""}
+        requiredReturnTime={form.requiredReturnTime || ""}
+        minReturnDate={form.startDate || ""}
+        onOriginDepartureChange={(val) => updateForm?.({ originDepartureTime: val })}
         onArrivalChange={(val) => updateForm?.({ arrivalTime: val })}
         onDepartureChange={(val) => updateForm?.({ departureTime: val })}
+        onRequiredReturnDateChange={(val) => updateForm?.({ requiredReturnDate: val })}
+        onRequiredReturnTimeChange={(val) => updateForm?.({ requiredReturnTime: val })}
         transportModes={form.transportModes}
         isSameDay={Boolean(form.startDate && form.endDate && form.startDate === form.endDate)}
         disabled={generating || !updateForm}
         title="Arrival & Leaving Times Before Preparing Itinerary"
-        description="Confirm when you reach the destination on Day 1 and when you leave on the final day before generating your schedule."
+        description="Confirm door-to-door origin departure, destination arrival/leaving, and any final return deadline before generating your schedule."
       />
 
       {generating && (

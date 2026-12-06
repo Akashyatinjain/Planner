@@ -123,13 +123,28 @@ export const tripService = {
 
     let originLat = data.originLat ?? null;
     let originLng = data.originLng ?? null;
+    let originCountry = data.originCountry ?? null;
     if (originLat === null || originLng === null) {
       const geoOrigin = await geocodeLocation(data.originName);
       if (geoOrigin) {
         originLat = geoOrigin.latitude;
         originLng = geoOrigin.longitude;
+        originCountry = originCountry || geoOrigin.country || null;
       }
     }
+
+    let returnLat = data.returnLat ?? null;
+    let returnLng = data.returnLng ?? null;
+    const returnName = data.returnLocationName?.trim() || null;
+    if (returnName && (returnLat === null || returnLng === null)) {
+      const geoReturn = await geocodeLocation(returnName);
+      if (geoReturn) {
+        returnLat = geoReturn.latitude;
+        returnLng = geoReturn.longitude;
+      }
+    }
+
+    const requiredReturnDate = data.requiredReturnDate ? new Date(data.requiredReturnDate) : null;
 
     const totalTravellers = data.adultsCount + data.childrenCount;
     const groupBudget = data.isPerPersonBudget
@@ -176,8 +191,13 @@ export const tripService = {
           matchedDest?.coverImage ||
           DEFAULT_COVER_IMAGES[Math.floor(Math.random() * DEFAULT_COVER_IMAGES.length)],
         originName: data.originName,
+        originLocationType: data.originLocationType || "HOME",
+        originCountry,
         originLat,
         originLng,
+        returnLocationName: returnName,
+        returnLat,
+        returnLng,
         destinationName: data.destinationName,
         destinationCountry: destCountry,
         destinationCity: destCity,
@@ -192,8 +212,11 @@ export const tripService = {
         localEndDate: data.endDate.slice(0, 10),
         flexibleDates: data.flexibleDates,
         durationDays,
+        originDepartureTime: data.originDepartureTime || null,
         arrivalTime: data.arrivalTime || null,
         departureTime: data.departureTime || null,
+        requiredReturnDate,
+        requiredReturnTime: data.requiredReturnTime || null,
         travellerType: data.travellerType,
         adultsCount: data.adultsCount,
         childrenCount: data.childrenCount,
@@ -215,6 +238,9 @@ export const tripService = {
         maxDailyTravelMinutes: data.maxDailyTravelMinutes ?? null,
         preferredWakeTime: data.preferredWakeTime || null,
         preferredEndTime: data.preferredEndTime || null,
+        preferredSleepTime: data.preferredSleepTime || null,
+        unavailableSlots: data.unavailableSlots || [],
+        mealPrefs: data.mealPrefs || {},
         additionalInstructions: data.additionalInstructions || null,
         status: data.status,
         ownerId: userId,
@@ -316,11 +342,65 @@ export const tripService = {
     const { trip } = await requireTripAccess(tripId, "EDITOR");
     const parsed = tripUpdateSchema.parse(rawInput);
 
-    const { expectedVersion, startDate, endDate, allocationPrefs, existingReservations, ...fields } = parsed;
+    const {
+      expectedVersion,
+      startDate,
+      endDate,
+      requiredReturnDate,
+      allocationPrefs,
+      existingReservations,
+      ...fields
+    } = parsed;
     const patchData = {
       ...fields,
       ...(allocationPrefs !== undefined ? { allocationPrefs } : {}),
+      ...(requiredReturnDate !== undefined
+        ? { requiredReturnDate: requiredReturnDate ? new Date(requiredReturnDate) : null }
+        : {}),
     };
+
+    if (fields.originName && (fields.originLat === undefined || fields.originLng === undefined)) {
+      const geoOrigin = await geocodeLocation(fields.originName);
+      if (geoOrigin) {
+        patchData.originLat = geoOrigin.latitude;
+        patchData.originLng = geoOrigin.longitude;
+        if (!fields.originCountry && geoOrigin.country) {
+          patchData.originCountry = geoOrigin.country;
+        }
+      }
+    }
+    if (fields.returnLocationName && (fields.returnLat === undefined || fields.returnLng === undefined)) {
+      const geoReturn = await geocodeLocation(fields.returnLocationName);
+      if (geoReturn) {
+        patchData.returnLat = geoReturn.latitude;
+        patchData.returnLng = geoReturn.longitude;
+      }
+    }
+
+    if (
+      fields.totalBudget !== undefined ||
+      fields.isPerPersonBudget !== undefined ||
+      fields.adultsCount !== undefined ||
+      fields.childrenCount !== undefined
+    ) {
+      const nextAdults = fields.adultsCount ?? trip.adultsCount ?? 1;
+      const nextChildren = fields.childrenCount ?? trip.childrenCount ?? 0;
+      const nextIsPerPerson = fields.isPerPersonBudget ?? trip.isPerPersonBudget ?? false;
+      const prevTravellers = Math.max(1, (trip.adultsCount ?? 1) + (trip.childrenCount ?? 0));
+      const baseInputBudget =
+        fields.totalBudget !== undefined
+          ? fields.totalBudget
+          : trip.isPerPersonBudget
+            ? Number(trip.totalBudget) / prevTravellers
+            : Number(trip.totalBudget);
+      const nextGroupBudget = nextIsPerPerson
+        ? roundMoney(mulMoney(baseInputBudget, Math.max(1, nextAdults + nextChildren)))
+        : roundMoney(baseInputBudget);
+      if (nextGroupBudget > MAX_BUDGET_MAJOR) {
+        throw new BadRequestError("Group budget is outside the supported range.");
+      }
+      patchData.totalBudget = nextGroupBudget;
+    }
 
     if (startDate !== undefined || endDate !== undefined) {
       const start = startDate === undefined ? trip.startDate : new Date(startDate);
@@ -351,14 +431,18 @@ export const tripService = {
       );
     }
 
+    const nextEffectiveAllocation = allocationPrefs ?? trip.allocationPrefs;
+    const budgetChanged =
+      allocationPrefs !== undefined || patchData.totalBudget !== undefined;
+
     const updated = await tripRepository.updateOptimistic(
       tripId,
       expectedVersion ?? trip.version,
       patchData,
       {
         reservations: existingReservations,
-        budgetCategories: allocationPrefs
-          ? computeAllocatedCategories(patchData.totalBudget ?? Number(trip.totalBudget), allocationPrefs)
+        budgetCategories: budgetChanged
+          ? computeAllocatedCategories(patchData.totalBudget ?? Number(trip.totalBudget), nextEffectiveAllocation)
           : undefined,
       }
     );
@@ -396,8 +480,13 @@ export const tripService = {
           summary: source.summary,
           coverImage: source.coverImage,
           originName: source.originName,
+          originLocationType: source.originLocationType,
+          originCountry: source.originCountry,
           originLat: source.originLat,
           originLng: source.originLng,
+          returnLocationName: source.returnLocationName,
+          returnLat: source.returnLat,
+          returnLng: source.returnLng,
           destinationName: source.destinationName,
           destinationCountry: source.destinationCountry,
           destinationCity: source.destinationCity,
@@ -434,8 +523,15 @@ export const tripService = {
           placesToAvoid: source.placesToAvoid,
           maxDailyTravelMinutes: source.maxDailyTravelMinutes,
           preferredWakeTime: source.preferredWakeTime,
+          preferredEndTime: source.preferredEndTime,
+          preferredSleepTime: source.preferredSleepTime,
+          unavailableSlots: source.unavailableSlots,
+          mealPrefs: source.mealPrefs,
+          originDepartureTime: source.originDepartureTime,
           arrivalTime: source.arrivalTime,
           departureTime: source.departureTime,
+          requiredReturnDate: source.requiredReturnDate,
+          requiredReturnTime: source.requiredReturnTime,
           additionalInstructions: source.additionalInstructions,
           status: "PLANNING",
           ownerId: userId,

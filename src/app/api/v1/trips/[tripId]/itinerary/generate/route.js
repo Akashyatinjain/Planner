@@ -19,8 +19,10 @@ export async function POST(request, { params }) {
     const idempotencyKey = request.headers.get("idempotency-key")?.trim() || null;
     const result = await itineraryService.startGeneration(tripId, user.id, {
       dayNumber: parsed.dayNumber ?? null,
+      originDepartureTime: parsed.originDepartureTime,
       arrivalTime: parsed.arrivalTime,
       departureTime: parsed.departureTime,
+      requiredReturnTime: parsed.requiredReturnTime,
       idempotencyKey,
     });
     return apiV1Success(result, { status: 202, requestId });

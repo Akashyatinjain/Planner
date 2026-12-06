@@ -22,13 +22,16 @@ import { toast } from "sonner";
 import {
   AlertTriangle,
   ArrowDown,
+  ArrowRight,
   ArrowUp,
+  BedDouble,
   Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
   Compass,
+  Download,
   ExternalLink,
   FileDown,
   GripVertical,
@@ -37,16 +40,22 @@ import {
   Loader2,
   Lock,
   MapPin,
+  Navigation,
   Pencil,
   Plus,
+  Printer,
+  Radio,
   Redo2,
   RefreshCw,
+  Send,
   Share2,
   ShieldCheck,
   Sparkles,
+  Train,
   Trash2,
   Undo2,
   Unlock,
+  Utensils,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -111,6 +120,14 @@ function SortableActivityCard({
     transition,
   };
 
+  const googleMapsUrl =
+    activity.latitude != null && activity.longitude != null
+      ? `https://www.google.com/maps/search/?api=1&query=${activity.latitude},${activity.longitude}`
+      : activity.locationName
+        ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(activity.address || activity.locationName)}`
+        : null;
+  const alternatives = Array.isArray(activity.alternatives) ? activity.alternatives : [];
+
   return (
     <div
       id={`activity-card-${activity.id}`}
@@ -118,12 +135,23 @@ function SortableActivityCard({
       style={style}
       onClick={() => onSelect && onSelect(activity)}
       className={cn(
-        "group relative cursor-pointer rounded-xl border border-border bg-background/75 p-4 shadow-xs transition-all hover:border-primary/45",
+        "group relative print-break-inside-avoid cursor-pointer rounded-xl border border-border bg-background/75 p-4 shadow-xs transition-all hover:border-primary/45",
         isDragging && "z-20 opacity-85 shadow-lg ring-2 ring-primary",
         isSelected && "border-primary ring-2 ring-primary/30",
         activity.isCompleted && "opacity-75"
       )}
     >
+      {activity.travelTimeFromPrevMin > 0 && (
+        <div className="mb-2.5 inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-border/70 bg-muted/45 px-2.5 py-1 text-[11px] text-muted-foreground">
+          <Navigation className="h-3 w-3 text-primary" />
+          <span>
+            {activity.transportationMode?.toLowerCase().replaceAll("_", " ") || "Transfer"}
+            {" · ~"}{activity.travelTimeFromPrevMin} min
+            {activity.distanceFromPrevKm > 0 && ` · ~${activity.distanceFromPrevKm} km`}
+            {transferFareMinor != null && ` · ${formatMoney(transferFareMinor / 100, activity.currency)} est.`}
+          </span>
+        </div>
+      )}
       <div className="flex items-start gap-3">
         <div className="flex flex-col items-center gap-1 pt-0.5">
           <span
@@ -169,14 +197,27 @@ function SortableActivityCard({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
-                <Badge variant="outline" className="text-[10px]">
+                <Badge variant="outline" className="gap-1 text-[10px]">
+                  {activity.activityType === "FOOD" && <Utensils className="h-2.5 w-2.5" />}
+                  {activity.activityType === "ACCOMMODATION" && <BedDouble className="h-2.5 w-2.5" />}
+                  {activity.activityType === "TRANSPORTATION" && <Train className="h-2.5 w-2.5" />}
                   {activity.timeSlot}
                 </Badge>
+                {activity.priority === "MUST_VISIT" && (
+                  <Badge variant="default" className="text-[10px]">
+                    Must Visit
+                  </Badge>
+                )}
                 {activity.startTime && (
                   <span className="flex items-center gap-1 text-xs text-muted-foreground">
                     <Clock className="h-3 w-3" />
                     {activity.startTime}–{activity.endTime || ""} ({activity.durationMinutes}m)
                   </span>
+                )}
+                {activity.delayMinutes > 0 && (
+                  <Badge variant="destructive" className="text-[10px]">
+                    +{activity.delayMinutes}m shifted
+                  </Badge>
                 )}
                 <Badge
                   variant={
@@ -195,6 +236,16 @@ function SortableActivityCard({
                   )}
                   {activity.verificationStatus}
                 </Badge>
+                {activity.bookingRequired && (
+                  <Badge variant="outline" className="border-amber-500/40 text-[10px] text-amber-700 dark:text-amber-300">
+                    Book ahead
+                  </Badge>
+                )}
+                {activity.queueTimeMin > 0 && (
+                  <Badge variant="secondary" className="text-[10px]">
+                    ~{activity.queueTimeMin}m queue
+                  </Badge>
+                )}
                 {activity.isLocked && (
                   <Badge variant="secondary" className="text-[10px]">
                     <Lock className="h-2.5 w-2.5" />
@@ -231,17 +282,20 @@ function SortableActivityCard({
             <span className="flex items-center gap-1">
               <MapPin className="h-3.5 w-3.5 text-primary" />
               {activity.locationName}
+              {activity.address && activity.address !== activity.locationName ? ` — ${activity.address}` : ""}
             </span>
-            {activity.travelTimeFromPrevMin > 0 && (
-              <span>
-                {activity.transportationMode?.toLowerCase().replaceAll("_", " ") || "Transfer"}
-                {" · ~"}{activity.travelTimeFromPrevMin} min
-                {activity.distanceFromPrevKm > 0 && ` · ~${activity.distanceFromPrevKm} km`}
-                {transferFareMinor != null && ` · ${formatMoney(transferFareMinor / 100, activity.currency)} est.`}
-              </span>
-            )}
             {activity.openingHours && <span>Hours: {activity.openingHours}</span>}
+            {activity.isIndoor && <span className="text-emerald-700 dark:text-emerald-300">Indoor option</span>}
           </div>
+
+          {alternatives.length > 0 && (
+            <div className="rounded-lg border border-border/70 bg-muted/35 px-3 py-2 text-xs">
+              <span className="font-medium text-foreground">Backup alternatives: </span>
+              <span className="text-muted-foreground">
+                {alternatives.map((alt) => `${alt.title} (${alt.reason})`).join(" · ")}
+              </span>
+            </div>
+          )}
 
           {activity.notes && (
             <div className="rounded-lg bg-muted/60 px-3 py-2 text-xs text-foreground">
@@ -306,9 +360,21 @@ function SortableActivityCard({
                   href={activity.bookingUrl}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={(e) => e.stopPropagation()}
                   className="inline-flex h-8 items-center gap-1 px-2 text-xs font-medium text-primary hover:underline"
                 >
                   Website <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+              {googleMapsUrl && (
+                <a
+                  href={googleMapsUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="inline-flex h-8 items-center gap-1 px-2 text-xs font-medium text-secondary hover:underline"
+                >
+                  Navigate <Navigation className="h-3 w-3" />
                 </a>
               )}
             </div>
@@ -341,7 +407,9 @@ export function ItineraryWorkspace({
   trip,
   initialDays,
   budgetSummary,
+  planningNotes = [],
   accommodations = [],
+  transportSegments = [],
   canEdit,
   currentUser,
 }) {
@@ -358,8 +426,15 @@ export function ItineraryWorkspace({
   const [generating, setGenerating] = useState(false);
   const [regeneratingDay, setRegeneratingDay] = useState(null);
   const [prepareDialogOpen, setPrepareDialogOpen] = useState(false);
+  const [originDepartureTime, setOriginDepartureTime] = useState(trip.originDepartureTime || "");
   const [arrivalTime, setArrivalTime] = useState(trip.arrivalTime || "");
   const [departureTime, setDepartureTime] = useState(trip.departureTime || "");
+  const [requiredReturnTime, setRequiredReturnTime] = useState(trip.requiredReturnTime || "");
+  const [liveModeOpen, setLiveModeOpen] = useState(false);
+  const [delayBusy, setDelayBusy] = useState(false);
+  const [quickPrompt, setQuickPrompt] = useState("");
+  const [quickAiBusy, setQuickAiBusy] = useState(false);
+  const [quickProposal, setQuickProposal] = useState(null);
 
   const isSameDayTrip = useMemo(() => {
     const startKey =
@@ -461,8 +536,10 @@ export function ItineraryWorkspace({
       const { data } = await apiRequest(`/api/v1/trips/${trip.id}/itinerary/generate`, {
         method: "POST",
         body: JSON.stringify({
+          originDepartureTime: originDepartureTime || null,
           arrivalTime: arrivalTime || null,
           departureTime: departureTime || null,
+          requiredReturnTime: requiredReturnTime || null,
         }),
       });
       if (data?.job?.id && data.job.status !== "COMPLETED") {
@@ -813,6 +890,76 @@ export function ItineraryWorkspace({
     }
   }
 
+  async function handleQuickDelayShift(dayId, delayMinutes) {
+    if (!dayId) return;
+    setDelayBusy(true);
+    try {
+      await apiRequest(`/api/v1/trips/${trip.id}/itinerary/delay`, {
+        method: "POST",
+        body: JSON.stringify({
+          dayId,
+          delayMinutes,
+          reason: "Live trip delay adjustment",
+        }),
+      });
+      await refreshItineraryFromV1();
+      toast.success(`Upcoming stops shifted forward by +${delayMinutes} minutes.`);
+      router.refresh();
+    } catch (err) {
+      toast.error(err.message || "Could not shift schedule.");
+    } finally {
+      setDelayBusy(false);
+    }
+  }
+
+  async function handleQuickAiSubmit(e) {
+    e.preventDefault();
+    if (!quickPrompt.trim()) return;
+    setQuickAiBusy(true);
+    try {
+      const { data } = await apiRequest("/api/assistant/chat", {
+        method: "POST",
+        body: JSON.stringify({ tripId: trip.id, message: quickPrompt.trim() }),
+      });
+      const msg = data?.assistantMessage;
+      if (msg?.proposedAction && msg?.id) {
+        setQuickProposal({
+          messageId: msg.id,
+          content: msg.content,
+          action: msg.proposedAction,
+        });
+      } else {
+        toast.info(msg?.content || "Assistant replied without schedule mutations.");
+      }
+      setQuickPrompt("");
+    } catch (err) {
+      toast.error(err.message || "Assistant request failed.");
+    } finally {
+      setQuickAiBusy(false);
+    }
+  }
+
+  async function handleApplyQuickProposal(decision) {
+    if (!quickProposal?.messageId) return;
+    setQuickAiBusy(true);
+    try {
+      await apiRequest(`/api/assistant/proposals/${quickProposal.messageId}/apply`, {
+        method: "POST",
+        body: JSON.stringify({ decision }),
+      });
+      setQuickProposal(null);
+      if (decision === "CONFIRM") {
+        await refreshItineraryFromV1();
+        toast.success("Schedule updated cleanly.");
+        router.refresh();
+      }
+    } catch (err) {
+      toast.error(err.message || "Could not apply proposed change.");
+    } finally {
+      setQuickAiBusy(false);
+    }
+  }
+
   async function handleQuickShare() {
     const res = await fetch(`/api/trips/${trip.id}/share`, {
       method: "POST",
@@ -829,8 +976,146 @@ export function ItineraryWorkspace({
     toast.success("Read-only itinerary link copied to clipboard!");
   }
 
+  const activeDayForLive =
+    days.find((d) => d.dayNumber === selectedMapDay) ||
+    days.find((d) => d.activities?.some((a) => !a.isCompleted)) ||
+    days[0] ||
+    null;
+  const nextUpActivity = activeDayForLive?.activities?.find((a) => !a.isCompleted) || null;
+
   const timelinePanel = (
     <div className="space-y-4">
+      {/* Door-to-Door Logistics & Return Deadline Bar */}
+      {days.length > 0 && (
+        <div className="rounded-xl border border-border/80 bg-card/70 p-4 text-xs shadow-xs space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 font-semibold text-foreground">
+              <span>{trip.originName}</span>
+              <ArrowRight className="h-3.5 w-3.5 text-primary" />
+              <span>{trip.destinationName}</span>
+              <ArrowRight className="h-3.5 w-3.5 text-primary" />
+              <span>{trip.returnLocationName || trip.originName}</span>
+            </div>
+            {(trip.requiredReturnTime || departureTime) && (
+              <Badge variant="outline" className="gap-1 text-[11px]">
+                <Clock className="h-3 w-3 text-secondary" />
+                {trip.requiredReturnTime
+                  ? `Return deadline: ${trip.requiredReturnDate || ""} ${trip.requiredReturnTime}`
+                  : `Departure: ${departureTime}`}
+              </Badge>
+            )}
+          </div>
+
+          {transportSegments.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {transportSegments.map((seg) => (
+                <div
+                  key={seg.id}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-1 text-[11px]"
+                >
+                  <Train className="h-3 w-3 text-primary" />
+                  <span className="font-medium">{seg.direction}:</span>
+                  <span>
+                    {seg.mode}
+                    {seg.departureTime ? ` ${seg.departureTime}` : ""}
+                    {seg.checkInLeadMin ? ` (${seg.checkInLeadMin}m buffer)` : ""}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {planningNotes.length > 0 && (
+            <div className="space-y-1 border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
+              {planningNotes.slice(0, 3).map((note, idx) => (
+                <p key={idx}>• {note}</p>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Active Trip Live Mode & Quick Re-plan */}
+      {liveModeOpen && days.length > 0 && (
+        <div className="no-print space-y-3 rounded-xl border border-primary/30 bg-primary/[0.04] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <Radio className="h-4 w-4 text-emerald-600 animate-pulse" />
+              <span>Active Trip Live Mode — Day {activeDayForLive?.dayNumber}</span>
+            </div>
+            {canEdit && activeDayForLive && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-muted-foreground">Running late?</span>
+                {[30, 60, 120].map((mins) => (
+                  <Button
+                    key={mins}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={delayBusy}
+                    onClick={() => handleQuickDelayShift(activeDayForLive.id, mins)}
+                    className="h-7 px-2 text-xs"
+                  >
+                    +{mins}m
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
+          {nextUpActivity && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 py-2 text-xs">
+              <div>
+                <span className="font-semibold text-primary">Up Next: </span>
+                <span className="font-medium text-foreground">{nextUpActivity.title}</span>
+                <span className="text-muted-foreground">
+                  {" "}({nextUpActivity.startTime || "Flexible"} at {nextUpActivity.locationName})
+                </span>
+              </div>
+              {canEdit && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => handleToggleComplete(nextUpActivity)}
+                  className="h-7 gap-1 text-xs"
+                >
+                  <CheckCircle2 className="h-3 w-3" />
+                  Mark Done
+                </Button>
+              )}
+            </div>
+          )}
+          {canEdit && (
+            <form onSubmit={handleQuickAiSubmit} className="flex gap-2">
+              <Input
+                placeholder='Ask AI to re-plan (e.g. "running 2 hours late", "swap Day 2 and Day 3", "use trains")...'
+                value={quickPrompt}
+                onChange={(e) => setQuickPrompt(e.target.value)}
+                disabled={quickAiBusy}
+                className="h-9 bg-background text-xs"
+              />
+              <Button type="submit" size="sm" disabled={quickAiBusy || !quickPrompt.trim()} className="h-9 gap-1.5">
+                {quickAiBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                Adjust
+              </Button>
+            </form>
+          )}
+          {quickProposal && (
+            <div className="space-y-2 rounded-lg border border-primary/35 bg-background p-3 text-xs">
+              <p className="font-medium text-foreground">{quickProposal.action.summary}</p>
+              <div className="flex items-center gap-2">
+                <Button type="button" size="sm" onClick={() => handleApplyQuickProposal("CONFIRM")} disabled={quickAiBusy} className="h-7 text-xs">
+                  Apply Change
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => handleApplyQuickProposal("DISMISS")} disabled={quickAiBusy} className="h-7 text-xs">
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Conflicts Banner */}
       {conflicts.length > 0 && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 space-y-1 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
@@ -848,17 +1133,23 @@ export function ItineraryWorkspace({
         <div className="space-y-4">
           {canEdit && (
             <ArrivalDepartureBox
+              originDepartureId="workspace-empty-origin-departure"
               arrivalId="workspace-empty-arrival"
               departureId="workspace-empty-departure"
+              requiredReturnTimeId="workspace-empty-return-time"
+              originDepartureTime={originDepartureTime}
               arrivalTime={arrivalTime}
               departureTime={departureTime}
+              requiredReturnTime={requiredReturnTime}
+              onOriginDepartureChange={setOriginDepartureTime}
               onArrivalChange={setArrivalTime}
               onDepartureChange={setDepartureTime}
+              onRequiredReturnTimeChange={setRequiredReturnTime}
               transportModes={trip.transportModes}
               isSameDay={isSameDayTrip}
               disabled={generating}
               title="Before Preparing Your Itinerary — Arrival & Leaving Times"
-              description="Enter what time you reach the destination on Day 1 and what time you leave on the final day so stops fit your transit schedule."
+              description="Enter door-to-door departure, Day 1 destination arrival, leaving time, and any return deadline so stops fit your transit schedule."
             />
           )}
           <EmptyState
@@ -1180,12 +1471,34 @@ export function ItineraryWorkspace({
           )}
         </div>
 
-        <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+          {days.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant={liveModeOpen ? "default" : "outline"}
+              onClick={() => setLiveModeOpen((v) => !v)}
+              className="gap-1.5"
+            >
+              <Radio className="h-4 w-4" />
+              Live Mode
+            </Button>
+          )}
           <Button
             type="button"
             size="sm"
             variant="outline"
-            onClick={() => downloadItineraryPdf(trip, days)}
+            onClick={() => window.print()}
+            className="gap-1.5"
+          >
+            <Printer className="h-4 w-4" />
+            Print
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => downloadItineraryPdf(trip, days, budgetSummary, transportSegments)}
             className="gap-1.5"
           >
             <FileDown className="h-4 w-4" />
@@ -1369,17 +1682,23 @@ export function ItineraryWorkspace({
             </DialogDescription>
           </DialogHeader>
           <ArrivalDepartureBox
+            originDepartureId="regenerate-dialog-origin-departure"
             arrivalId="regenerate-dialog-arrival"
             departureId="regenerate-dialog-departure"
+            requiredReturnTimeId="regenerate-dialog-return-time"
+            originDepartureTime={originDepartureTime}
             arrivalTime={arrivalTime}
             departureTime={departureTime}
+            requiredReturnTime={requiredReturnTime}
+            onOriginDepartureChange={setOriginDepartureTime}
             onArrivalChange={setArrivalTime}
             onDepartureChange={setDepartureTime}
+            onRequiredReturnTimeChange={setRequiredReturnTime}
             transportModes={trip.transportModes}
             isSameDay={isSameDayTrip}
             disabled={generating}
             title="Transit Schedule Window"
-            description="Day 1 and the final day will be scheduled strictly within these arrival and departure windows."
+            description="Day 1 and the final day will be scheduled strictly within these door-to-door arrival and return windows."
           />
           <DialogFooter className="gap-2 sm:gap-0">
             <Button type="button" variant="outline" onClick={() => setPrepareDialogOpen(false)}>

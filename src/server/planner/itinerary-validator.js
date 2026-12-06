@@ -85,6 +85,17 @@ export function validateGeneratedItinerary({
         }
       }
 
+      const avoidTokens = (trip.placesToAvoid || []).map((t) => String(t).toLowerCase().trim()).filter(Boolean);
+      if (avoidTokens.some((tok) => matchesPlaceName(act, tok))) {
+        violations.push({
+          code: "PLACES_TO_AVOID",
+          severity: "HARD",
+          dayNumber: day.dayNumber,
+          activityTitle: act.title,
+          message: `Day ${day.dayNumber}: "${act.title}" matches a place you asked to avoid.`,
+        });
+      }
+
       const ohCheck = evaluateOpeningHoursForDate({
         openingHoursText: act.openingHours,
         localDate: day.localDate || String(day.date).slice(0, 10),
@@ -97,6 +108,18 @@ export function validateGeneratedItinerary({
           activityTitle: act.title,
           message: `Day ${day.dayNumber}: "${act.title}" is scheduled on a closed day (${ohCheck.warning}).`,
         });
+      } else if (
+        ohCheck.status === "VERIFIED" &&
+        ohCheck.openMinute != null &&
+        ohCheck.closeMinute != null &&
+        startMin != null &&
+        endMin != null &&
+        !["FOOD", "ACCOMMODATION", "TRANSPORTATION", "RELAXATION"].includes(act.activityType) &&
+        (startMin + 10 < ohCheck.openMinute || endMin - 10 > ohCheck.closeMinute)
+      ) {
+        warnings.push(
+          `Day ${day.dayNumber} (${act.title}): Visit extends outside standard posted opening hours (${act.openingHours}).`
+        );
       } else if (ohCheck.status === "UNVERIFIED" && act.activityType !== "FOOD" && act.activityType !== "ACCOMMODATION") {
         if (act.candidateId || act.placeId || act.placeReferenceId || act.latitude != null) {
           warnings.push(`Day ${day.dayNumber} (${act.title}): Verify opening hours directly before visiting.`);

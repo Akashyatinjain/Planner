@@ -75,6 +75,8 @@ export function MembersCollaborationClient({
 
   // Packing & Notes forms
   const [packingText, setPackingText] = useState("");
+  const [packingCategory, setPackingCategory] = useState("ESSENTIALS");
+  const [packingPriority, setPackingPriority] = useState("MANDATORY");
   const [noteTitle, setNoteTitle] = useState("");
   const [noteContent, setNoteContent] = useState("");
 
@@ -193,7 +195,11 @@ export function MembersCollaborationClient({
     if (!packingText.trim()) return;
     const result = await apiAction(`/api/trips/${trip.id}/packing`, {
       method: "POST",
-      body: JSON.stringify({ label: packingText.trim() }),
+      body: JSON.stringify({
+        label: packingText.trim(),
+        category: packingCategory,
+        priority: packingPriority,
+      }),
     });
     if (result) {
       setPacking((prev) => [...prev, result.data.item]);
@@ -211,6 +217,15 @@ export function MembersCollaborationClient({
       setPacking((prev) =>
         prev.map((p) => (p.id === item.id ? { ...p, isPacked: nextPacked } : p))
       );
+    }
+  }
+
+  async function deletePacking(itemId) {
+    const result = await apiAction(`/api/trips/${trip.id}/packing?id=${encodeURIComponent(itemId)}`, {
+      method: "DELETE",
+    });
+    if (result) {
+      setPacking((prev) => prev.filter((p) => p.id !== itemId));
     }
   }
 
@@ -548,17 +563,42 @@ export function MembersCollaborationClient({
       <TabsContent value="checklist" className="grid gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Shared Packing Checklist</CardTitle>
+            <CardTitle className="text-base">
+              Pre-Trip &amp; Packing Checklist ({packing.filter((p) => p.isPacked).length}/{packing.length} packed)
+            </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             {canEdit && (
-              <form onSubmit={addPackingItem} className="flex gap-2">
+              <form onSubmit={addPackingItem} className="grid gap-2 sm:grid-cols-12">
                 <Input
-                  placeholder="Add shared item (e.g. First-aid kit, Power adapter)..."
+                  className="sm:col-span-6"
+                  placeholder="Add item (e.g. Inner Line Permit, Power bank)..."
                   value={packingText}
                   onChange={(e) => setPackingText(e.target.value)}
                 />
-                <Button type="submit" size="icon">
+                <div className="sm:col-span-3">
+                  <Select value={packingCategory} onValueChange={setPackingCategory}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="DOCUMENTS">Documents</SelectItem>
+                      <SelectItem value="BOOKINGS">Bookings</SelectItem>
+                      <SelectItem value="CLOTHING">Clothing</SelectItem>
+                      <SelectItem value="ELECTRONICS">Electronics</SelectItem>
+                      <SelectItem value="HEALTH">Health</SelectItem>
+                      <SelectItem value="ESSENTIALS">Essentials</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="sm:col-span-2">
+                  <Select value={packingPriority} onValueChange={setPackingPriority}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="MANDATORY">Mandatory</SelectItem>
+                      <SelectItem value="OPTIONAL">Optional</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Button type="submit" size="icon" className="sm:col-span-1">
                   <Plus className="h-4 w-4" />
                 </Button>
               </form>
@@ -566,22 +606,50 @@ export function MembersCollaborationClient({
 
             <div className="space-y-2">
               {packing.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No shared packing items yet.</p>
+                <p className="text-sm text-muted-foreground">No checklist items yet. Generate your itinerary to auto-populate travel documents and gear.</p>
               ) : (
                 packing.map((item) => (
-                  <label
+                  <div
                     key={item.id}
-                    className="flex items-center gap-3 rounded-xl border border-border p-3 text-sm cursor-pointer"
+                    className="flex items-start justify-between gap-2 rounded-xl border border-border p-3 text-sm"
                   >
-                    <Checkbox
-                      checked={item.isPacked}
-                      disabled={!canEdit}
-                      onCheckedChange={() => togglePacking(item)}
-                    />
-                    <span className={item.isPacked ? "line-through text-muted-foreground" : ""}>
-                      {item.label}
-                    </span>
-                  </label>
+                    <label className="flex flex-1 cursor-pointer items-start gap-3">
+                      <Checkbox
+                        checked={item.isPacked}
+                        disabled={!canEdit}
+                        onCheckedChange={() => togglePacking(item)}
+                        className="mt-0.5"
+                      />
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={item.isPacked ? "line-through text-muted-foreground" : "font-medium"}>
+                            {item.label}{item.quantity > 1 ? ` ×${item.quantity}` : ""}
+                          </span>
+                          <Badge variant={item.priority === "MANDATORY" ? "destructive" : "outline"} className="text-[10px]">
+                            {item.priority || "MANDATORY"}
+                          </Badge>
+                          <Badge variant="secondary" className="text-[10px]">
+                            {item.category}
+                          </Badge>
+                        </div>
+                        {item.notes && (
+                          <p className="text-xs text-muted-foreground">{item.notes}</p>
+                        )}
+                      </div>
+                    </label>
+                    {canEdit && (
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        aria-label={`Remove ${item.label}`}
+                        onClick={() => deletePacking(item.id)}
+                        className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
                 ))
               )}
             </div>

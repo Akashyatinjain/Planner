@@ -23,13 +23,25 @@ const defaultAllocation = () => ({
   emergencyPct: 5,
 });
 
+const defaultMealPrefs = () => ({
+  breakfast: "INCLUDED_OR_LOCAL",
+  lunch: "LOCAL_QUICK",
+  snacks: "CAFE_OR_STREET",
+  dinner: "LOCAL_SITDOWN",
+  includeRestBreak: true,
+});
+
 const defaultForm = () => {
   const { startDate, endDate } = getInitialDates();
   return {
     title: "",
     originName: "",
+    originLocationType: "HOME",
     originLat: null,
     originLng: null,
+    returnLocationName: "",
+    returnLat: null,
+    returnLng: null,
     destinationName: "",
     destinationCountry: "",
     destinationCity: "",
@@ -41,8 +53,11 @@ const defaultForm = () => {
     startDate,
     endDate,
     flexibleDates: false,
+    originDepartureTime: "",
     arrivalTime: "",
     departureTime: "",
+    requiredReturnDate: "",
+    requiredReturnTime: "",
 
     travellerType: "COUPLE",
     adultsCount: 2,
@@ -68,6 +83,9 @@ const defaultForm = () => {
     maxDailyTravelMinutes: 120,
     preferredWakeTime: "08:00",
     preferredEndTime: "21:30",
+    preferredSleepTime: "22:30",
+    unavailableSlots: [],
+    mealPrefs: defaultMealPrefs(),
     existingReservations: [],
     additionalInstructions: "",
   };
@@ -103,8 +121,12 @@ export const useWizardStore = create(
               ...defaultForm(),
               title: trip.title || "",
               originName: trip.originName || "",
+              originLocationType: trip.originLocationType || "HOME",
               originLat: trip.originLat ?? null,
               originLng: trip.originLng ?? null,
+              returnLocationName: trip.returnLocationName || "",
+              returnLat: trip.returnLat ?? null,
+              returnLng: trip.returnLng ?? null,
               destinationName: trip.destinationName || "",
               destinationCountry: trip.destinationCountry || "",
               destinationCity: trip.destinationCity || "",
@@ -117,8 +139,13 @@ export const useWizardStore = create(
               startDate: trip.localStartDate || String(trip.startDate).slice(0, 10),
               endDate: trip.localEndDate || String(trip.endDate).slice(0, 10),
               flexibleDates: trip.flexibleDates ?? false,
+              originDepartureTime: trip.originDepartureTime || "",
               arrivalTime: trip.arrivalTime || "",
               departureTime: trip.departureTime || "",
+              requiredReturnDate: trip.requiredReturnDate
+                ? String(trip.requiredReturnDate).slice(0, 10)
+                : "",
+              requiredReturnTime: trip.requiredReturnTime || "",
               travellerType: trip.travellerType || "COUPLE",
               adultsCount: trip.adultsCount ?? 1,
               childrenCount: trip.childrenCount ?? 0,
@@ -144,6 +171,12 @@ export const useWizardStore = create(
               maxDailyTravelMinutes: trip.maxDailyTravelMinutes ?? 120,
               preferredWakeTime: trip.preferredWakeTime || "08:00",
               preferredEndTime: trip.preferredEndTime || /Preferred day end time: (\d{2}:\d{2})\.$/.exec(trip.additionalInstructions || "")?.[1] || "21:30",
+              preferredSleepTime: trip.preferredSleepTime || "22:30",
+              unavailableSlots: Array.isArray(trip.unavailableSlots) ? trip.unavailableSlots : [],
+              mealPrefs:
+                trip.mealPrefs && typeof trip.mealPrefs === "object" && Object.keys(trip.mealPrefs).length > 0
+                  ? { ...defaultMealPrefs(), ...trip.mealPrefs }
+                  : defaultMealPrefs(),
               existingReservations: (trip.reservations || []).map((r) => ({
                 id: r.id,
                 entityType: r.entityType || "ACCOMMODATION",
@@ -151,6 +184,9 @@ export const useWizardStore = create(
                 referenceUrl: r.referenceUrl || null,
                 provider: r.provider || "",
                 confirmationCode: r.confirmationCode || "",
+                date: r.detailsJson?.date || "",
+                time: r.detailsJson?.time || "",
+                address: r.detailsJson?.address || "",
                 notes: r.detailsJson?.notes || "",
               })),
               additionalInstructions: (trip.additionalInstructions || "").replace(/\s*Preferred day end time: \d{2}:\d{2}\.$/, ""),

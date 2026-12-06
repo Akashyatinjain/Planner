@@ -1,11 +1,49 @@
+import { haversineDistanceKm } from "@/lib/recommendations";
 import { formatMinutesToTime, resolveTimeSlotFromMinute } from "./time-scheduler";
 import { calculateDeterministicTripBudget } from "./budget-calculator";
 import { validateGeneratedItinerary } from "./itinerary-validator";
 
+function refreshDayDistancesSync(day) {
+  let prevPhysical = null;
+  let totalDist = 0;
+  for (let i = 0; i < day.activities.length; i++) {
+    const act = day.activities[i];
+    act.sortOrder = i;
+    const isRouteStop =
+      act.latitude != null &&
+      act.longitude != null &&
+      (act.candidateId != null ||
+        !["FOOD", "RELAXATION", "ACCOMMODATION", "TRANSPORTATION"].includes(act.activityType));
+    if (isRouteStop) {
+      if (prevPhysical) {
+        const km = haversineDistanceKm(
+          prevPhysical.latitude,
+          prevPhysical.longitude,
+          act.latitude,
+          act.longitude
+        );
+        if (km != null) {
+          act.distanceFromPrevKm = Math.round(km * 100) / 100;
+          act.travelTimeFromPrevMin = Math.max(5, Math.round(km * 2.5 + 8));
+          totalDist += act.distanceFromPrevKm;
+        }
+      } else {
+        act.distanceFromPrevKm = 0;
+        act.travelTimeFromPrevMin = 0;
+      }
+      prevPhysical = act;
+    } else if (!act.candidateId) {
+      act.distanceFromPrevKm = null;
+      act.travelTimeFromPrevMin = 0;
+    }
+  }
+  day.routeDistanceKm = Math.round(totalDist * 100) / 100;
+}
+
 /**
  * Bounded deterministic repair loop (max 3 passes).
- * Fixes overlapping slots, closed days (moves/drops optional item), and daily travel caps
- * without touching locked or confirmed items. If unresolvable, emits clear diagnostics.
+ * Fixes overlapping slots, closed days, avoided places, daily travel caps,
+ * and trims optional paid items when low-budget constraints apply without touching locked pins.
  */
 export function validateAndRepairItinerary({
   trip,
@@ -48,22 +86,23 @@ export function validateAndRepairItinerary({
             changed = true;
           }
         }
-      } else if (v.code === "CLOSED_DAY" || v.code === "UNGROUNDED_PLACE") {
+      } else if (v.code === "CLOSED_DAY" || v.code === "UNGROUNDED_PLACE" || v.code === "PLACES_TO_AVOID") {
         const idx = day.activities.findIndex(
           (a) => !a.isLocked && a.title === v.activityTitle
         );
         if (idx !== -1) {
           day.activities.splice(idx, 1);
+          refreshDayDistancesSync(day);
           changed = true;
         }
       } else if (v.code === "DAILY_TRAVEL_LIMIT_EXCEEDED" && day.activities.length > 1) {
-        // Trim last unlocked non-meal stop with longest transit leg
         const removableIdx = [...day.activities]
           .reverse()
-          .findIndex((a) => !a.isLocked && a.activityType !== "FOOD" && a.activityType !== "ACCOMMODATION");
+          .findIndex((a) => !a.isLocked && a.activityType !== "FOOD" && a.activityType !== "ACCOMMODATION" && a.activityType !== "TRANSPORTATION");
         if (removableIdx !== -1) {
           const actualIdx = day.activities.length - 1 - removableIdx;
           day.activities.splice(actualIdx, 1);
+          refreshDayDistancesSync(day);
           changed = true;
         }
       }
@@ -75,7 +114,51 @@ export function validateAndRepairItinerary({
     report = validateTrip(budgetSummary);
   }
 
+  // Budget auto-trim repair for paid optional attractions when severe budget overrun occurs
   const alternatives = [];
+  let trimmedCount = 0;
+  const severeOverrun =
+    budgetSummary.plannedBudgetMinor > 0 &&
+    budgetSummary.shortfallMinor > budgetSummary.plannedBudgetMinor * 0.35;
+  if (
+    !budgetSummary.isWithinBudget &&
+    severeOverrun &&
+    budgetSummary.breakdownMinor.activities > 0 &&
+    currentDays.length > 0
+  ) {
+    let safety = 0;
+    while (!budgetSummary.isWithinBudget && safety < 6) {
+      safety += 1;
+      let bestTarget = null;
+      for (const day of currentDays) {
+        for (let i = 0; i < day.activities.length; i++) {
+          const act = day.activities[i];
+          if (
+            !act.isLocked &&
+            act.priority !== "MUST_VISIT" &&
+            !["FOOD", "ACCOMMODATION", "TRANSPORTATION"].includes(act.activityType) &&
+            Number(act.estimatedCost || 0) > 0
+          ) {
+            if (!bestTarget || Number(act.estimatedCost) > Number(bestTarget.act.estimatedCost)) {
+              bestTarget = { day, idx: i, act };
+            }
+          }
+        }
+      }
+      if (!bestTarget) break;
+      bestTarget.day.activities.splice(bestTarget.idx, 1);
+      refreshDayDistancesSync(bestTarget.day);
+      trimmedCount += 1;
+      budgetSummary = priceTrip();
+      report = validateTrip(budgetSummary);
+    }
+    if (trimmedCount > 0) {
+      alternatives.push(
+        `Automatically trimmed ${trimmedCount} optional paid stop${trimmedCount > 1 ? "s" : ""} to keep your schedule closer to budget.`
+      );
+    }
+  }
+
   if (!report.valid) {
     alternatives.push("Relax maximum daily travel limit or daily wake/end hours slightly.");
   }

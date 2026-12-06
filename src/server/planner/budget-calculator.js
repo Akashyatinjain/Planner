@@ -97,7 +97,7 @@ export function calculateDeterministicTripBudget({
       option.estimatedFarePerPersonInr > 0 || option.mode === "CAR" || option.mode === "MOTORCYCLE"
   );
   const preferredTransit = (trip.transportModes || []).find((mode) =>
-    /^(TRAIN|BUS|FLIGHT|CAR|MOTORCYCLE)$/.test(mode)
+    /^(TRAIN|BUS|FLIGHT|CAR|MOTORCYCLE|METRO|AUTO|TAXI|FERRY|SHARED_TRANSPORT)$/.test(mode)
   );
   const matchedOption =
     intercityOptions.find((option) => option.mode === preferredTransit) ||
@@ -106,7 +106,9 @@ export function calculateDeterministicTripBudget({
         intercityOptions.find((option) => option.isPerPerson)
       : null);
   const savedFareMinor = (legType) => {
-    const segments = transportSegments.filter((segment) => segment.legType === legType);
+    const segments = transportSegments.filter(
+      (segment) => segment.legType === legType || segment.direction === legType
+    );
     if (!segments.length) return null;
     return segments.reduce(
       (sum, segment) =>
@@ -170,9 +172,11 @@ export function calculateDeterministicTripBudget({
       const fareInr =
         mode === "WALKING" || mode === "CYCLING"
           ? 0
-          : mode === "TRANSIT" || mode === "PUBLIC_TRANSPORT"
+          : mode === "TRANSIT" || mode === "PUBLIC_TRANSPORT" || mode === "METRO"
             ? Math.max(15, Math.ceil(distance * 4)) * totalTravellers
-            : Math.max(70, Math.ceil(45 + distance * 24)) * Math.ceil(totalTravellers / 4);
+            : mode === "AUTO" || mode === "SHARED_TRANSPORT"
+              ? Math.max(35, Math.ceil(25 + distance * 14)) * Math.ceil(totalTravellers / 3)
+              : Math.max(70, Math.ceil(45 + distance * 24)) * Math.ceil(totalTravellers / 4);
       transfers.push({
         activityId: act.id ?? null,
         title: act.title,
@@ -237,7 +241,7 @@ export function calculateDeterministicTripBudget({
     intercityIsApproximate: Boolean(
       trip.includesTransport &&
       !localOnly &&
-      transportSegments.every((segment) => segment.legType === "LOCAL") &&
+      transportSegments.every((segment) => segment.legType === "LOCAL" || segment.direction === "LOCAL") &&
       (!matchedOption || transport?.usesFallbackDistance)
     ),
     breakdownMinor: {

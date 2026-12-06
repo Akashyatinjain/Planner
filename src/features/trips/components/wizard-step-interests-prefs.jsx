@@ -54,6 +54,22 @@ export function WizardStepPersonalization({ form, updateForm, toggleArrayField }
   const [resTitle, setResTitle] = useState("");
   const [resType, setResType] = useState("ACCOMMODATION");
   const [resCode, setResCode] = useState("");
+  const [resDate, setResDate] = useState("");
+  const [resTime, setResTime] = useState("");
+  const [resAddress, setResAddress] = useState("");
+
+  const [slotDay, setSlotDay] = useState("");
+  const [slotStart, setSlotStart] = useState("10:00");
+  const [slotEnd, setSlotEnd] = useState("12:00");
+  const [slotLabel, setSlotLabel] = useState("");
+
+  const mealPrefs = form.mealPrefs || {
+    breakfast: "INCLUDED_OR_LOCAL",
+    lunch: "LOCAL_QUICK",
+    snacks: "CAFE_OR_STREET",
+    dinner: "LOCAL_SITDOWN",
+    includeRestBreak: true,
+  };
 
   function addTag(field, val, clearFn) {
     const cleaned = val.trim();
@@ -74,11 +90,32 @@ export function WizardStepPersonalization({ form, updateForm, toggleArrayField }
         entityType: resType,
         title,
         confirmationCode: resCode.trim() || undefined,
+        date: resDate || undefined,
+        time: resTime || undefined,
+        address: resAddress.trim() || undefined,
       },
     ];
     updateForm({ existingReservations: next });
     setResTitle("");
     setResCode("");
+    setResDate("");
+    setResTime("");
+    setResAddress("");
+  }
+
+  function addUnavailableSlot() {
+    if (!slotStart || !slotEnd || slotEnd <= slotStart) return;
+    const next = [
+      ...(form.unavailableSlots || []),
+      {
+        dayNumber: slotDay ? Math.max(1, Number(slotDay)) : null,
+        startTime: slotStart,
+        endTime: slotEnd,
+        label: slotLabel.trim() || "Personal commitment",
+      },
+    ];
+    updateForm({ unavailableSlots: next });
+    setSlotLabel("");
   }
 
   return (
@@ -107,9 +144,9 @@ export function WizardStepPersonalization({ form, updateForm, toggleArrayField }
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="space-y-1.5">
-          <Label htmlFor="wakeTime">Preferred Start Time</Label>
+          <Label htmlFor="wakeTime">Preferred Wake-Up Time</Label>
           <Input
             id="wakeTime"
             type="time"
@@ -118,12 +155,21 @@ export function WizardStepPersonalization({ form, updateForm, toggleArrayField }
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="endTime">Preferred End Time</Label>
+          <Label htmlFor="endTime">Sightseeing Day End</Label>
           <Input
             id="endTime"
             type="time"
             value={form.preferredEndTime || "21:30"}
             onChange={(e) => updateForm({ preferredEndTime: e.target.value })}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="sleepTime">Preferred Sleep Time</Label>
+          <Input
+            id="sleepTime"
+            type="time"
+            value={form.preferredSleepTime || "22:30"}
+            onChange={(e) => updateForm({ preferredSleepTime: e.target.value })}
           />
         </div>
         <div className="space-y-1.5">
@@ -136,6 +182,67 @@ export function WizardStepPersonalization({ form, updateForm, toggleArrayField }
             value={form.maxDailyTravelMinutes || ""}
             onChange={(e) => updateForm({ maxDailyTravelMinutes: Number(e.target.value) || null })}
           />
+        </div>
+      </div>
+
+      <div className="space-y-3 rounded-xl border border-border p-4">
+        <Label>Daily Meal &amp; Rest Windows</Label>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="space-y-1">
+            <span className="text-xs text-muted-foreground">Breakfast</span>
+            <Select
+              value={mealPrefs.breakfast}
+              onValueChange={(val) => updateForm({ mealPrefs: { ...mealPrefs, breakfast: val } })}
+            >
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="INCLUDED_OR_LOCAL">Hotel / Local Cafe</SelectItem>
+                <SelectItem value="QUICK">Quick Grab (30 min)</SelectItem>
+                <SelectItem value="SKIP">Skip / Own arrangement</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <span className="text-xs text-muted-foreground">Lunch</span>
+            <Select
+              value={mealPrefs.lunch}
+              onValueChange={(val) => updateForm({ mealPrefs: { ...mealPrefs, lunch: val } })}
+            >
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="LOCAL_QUICK">Local Restaurant</SelectItem>
+                <SelectItem value="SITDOWN">Relaxed Thali / Sitdown</SelectItem>
+                <SelectItem value="SKIP">Skip</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <span className="text-xs text-muted-foreground">Evening Tea / Snacks</span>
+            <Select
+              value={mealPrefs.snacks}
+              onValueChange={(val) => updateForm({ mealPrefs: { ...mealPrefs, snacks: val } })}
+            >
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="CAFE_OR_STREET">Chai / Cafe / Street Food</SelectItem>
+                <SelectItem value="SKIP">Skip</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <span className="text-xs text-muted-foreground">Dinner</span>
+            <Select
+              value={mealPrefs.dinner}
+              onValueChange={(val) => updateForm({ mealPrefs: { ...mealPrefs, dinner: val } })}
+            >
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="LOCAL_SITDOWN">Authentic Dinner</SelectItem>
+                <SelectItem value="QUICK">Quick Casual</SelectItem>
+                <SelectItem value="SKIP">Skip</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
       </div>
 
@@ -238,8 +345,8 @@ export function WizardStepPersonalization({ form, updateForm, toggleArrayField }
         </div>
       </div>
 
-      <div className="space-y-2 rounded-xl border border-border p-4">
-        <Label>Existing Hotel or Transport Reservations (Optional)</Label>
+      <div className="space-y-3 rounded-xl border border-border p-4">
+        <Label>Existing Hotel, Transport or Ticket Reservations (Optional)</Label>
         <div className="grid gap-2 sm:grid-cols-12">
           <div className="sm:col-span-3">
             <Select value={resType} onValueChange={setResType}>
@@ -260,20 +367,42 @@ export function WizardStepPersonalization({ form, updateForm, toggleArrayField }
             onChange={(e) => setResTitle(e.target.value)}
           />
           <Input
-            className="sm:col-span-3"
-            placeholder="PNR / Ref (opt)"
+            className="sm:col-span-4"
+            placeholder="PNR / Ref code (optional)"
             value={resCode}
             onChange={(e) => setResCode(e.target.value)}
           />
-          <Button type="button" variant="outline" onClick={addReservation} className="sm:col-span-1">
+          <Input
+            className="sm:col-span-3"
+            type="date"
+            aria-label="Booking date"
+            value={resDate}
+            onChange={(e) => setResDate(e.target.value)}
+          />
+          <Input
+            className="sm:col-span-3"
+            type="time"
+            aria-label="Booking time"
+            value={resTime}
+            onChange={(e) => setResTime(e.target.value)}
+          />
+          <Input
+            className="sm:col-span-5"
+            placeholder="Station / Hotel address (optional)"
+            value={resAddress}
+            onChange={(e) => setResAddress(e.target.value)}
+          />
+          <Button type="button" variant="outline" onClick={addReservation} className="sm:col-span-1" aria-label="Add reservation">
             <Plus className="h-4 w-4" />
           </Button>
         </div>
         {(form.existingReservations || []).length > 0 && (
-          <div className="flex flex-wrap gap-2 pt-2">
+          <div className="flex flex-wrap gap-2 pt-1">
             {form.existingReservations.map((res, idx) => (
               <Badge key={`${res.title}-${idx}`} variant="outline" className="gap-1.5">
                 {res.entityType}: {res.title}
+                {res.date ? ` • ${res.date}` : ""}
+                {res.time ? ` ${res.time}` : ""}
                 {res.confirmationCode ? ` (${res.confirmationCode})` : ""}
                 <button
                   type="button"
@@ -283,6 +412,69 @@ export function WizardStepPersonalization({ form, updateForm, toggleArrayField }
                     })
                   }
                   aria-label="Remove reservation"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </Badge>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-3 rounded-xl border border-border p-4">
+        <div>
+          <Label>Fixed Commitments / Unavailable Slots (Optional)</Label>
+          <p className="text-xs text-muted-foreground">
+            Block study/work calls or personal commitments so no sightseeing is scheduled then.
+          </p>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-12">
+          <Input
+            className="sm:col-span-2"
+            type="number"
+            min="1"
+            max="30"
+            placeholder="Day # (All)"
+            value={slotDay}
+            onChange={(e) => setSlotDay(e.target.value)}
+          />
+          <Input
+            className="sm:col-span-2"
+            type="time"
+            aria-label="Unavailable start time"
+            value={slotStart}
+            onChange={(e) => setSlotStart(e.target.value)}
+          />
+          <Input
+            className="sm:col-span-2"
+            type="time"
+            aria-label="Unavailable end time"
+            value={slotEnd}
+            onChange={(e) => setSlotEnd(e.target.value)}
+          />
+          <Input
+            className="sm:col-span-5"
+            placeholder="e.g. Morning online lecture or Team meeting"
+            value={slotLabel}
+            onChange={(e) => setSlotLabel(e.target.value)}
+          />
+          <Button type="button" variant="outline" onClick={addUnavailableSlot} className="sm:col-span-1" aria-label="Add unavailable slot">
+            <Plus className="h-4 w-4" />
+          </Button>
+        </div>
+        {(form.unavailableSlots || []).length > 0 && (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {form.unavailableSlots.map((slot, idx) => (
+              <Badge key={`${slot.label}-${idx}`} variant="secondary" className="gap-1.5">
+                {slot.dayNumber ? `Day ${slot.dayNumber}` : "All days"} {slot.startTime}–{slot.endTime}: {slot.label}
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateForm({
+                      unavailableSlots: form.unavailableSlots.filter((_, i) => i !== idx),
+                    })
+                  }
+                  aria-label="Remove commitment"
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>

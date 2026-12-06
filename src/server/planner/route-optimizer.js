@@ -37,7 +37,7 @@ function totalsFromOrder(order, distancesKm, durationsMin, bufferMin) {
  * preferred transport mode, and traffic/transfer buffers.
  */
 export async function optimizeClusterRoute(stops, {
-  transportModes = [], userId = null, tripId = null, preserveOrder = false, deferPolyline = false,
+  transportModes = [], userId = null, tripId = null, preserveOrder = false, deferPolyline = false, startAnchor = null,
 } = {}) {
   const mode = resolveEffectiveMode(transportModes);
   const bufferMin = BUFFER_BY_MODE_MIN[mode] ?? 10;
@@ -78,7 +78,19 @@ export async function optimizeClusterRoute(stops, {
           }
         }
       } else {
-        chosen = unlocked[0];
+        if (startAnchor?.latitude != null && startAnchor?.longitude != null) {
+          let bestDist = Infinity;
+          for (const cand of remaining) {
+            const dLat = (routable[cand].latitude - startAnchor.latitude);
+            const dLng = (routable[cand].longitude - startAnchor.longitude);
+            const distApprox = dLat * dLat + dLng * dLng;
+            if (distApprox < bestDist) {
+              bestDist = distApprox;
+              chosen = cand;
+            }
+          }
+        }
+        if (chosen === null) chosen = unlocked[0];
       }
       bestOrder[pos] = chosen;
       remaining.delete(chosen);
@@ -241,5 +253,89 @@ export async function optimizeClusterRoute(stops, {
     disclaimer: matrix.isApproximate
       ? "Heuristic route using approximate Haversine road estimates."
       : "Heuristic Nearest-Neighbor + 2-opt route using live road matrix.",
+  };
+}
+
+/**
+ * Recompute inter-stop distances, travel minutes, and RouteSegment rows
+ * AFTER any validation repair, removal, or assistant edit so metrics never go stale.
+ */
+export async function recomputeDayRouteMetrics(
+  activities = [],
+  { transportModes = [], userId = null, tripId = null } = {}
+) {
+  const mode = resolveEffectiveMode(transportModes);
+  const bufferMin = BUFFER_BY_MODE_MIN[mode] ?? 10;
+  const physicalStops = activities.filter(
+    (act) =>
+      act.latitude != null &&
+      act.longitude != null &&
+      (act.candidateId != null ||
+        !["FOOD", "RELAXATION", "ACCOMMODATION", "TRANSPORTATION"].includes(act.activityType))
+  );
+  if (physicalStops.length === 0) {
+    return { activities, segments: [], totalDistanceKm: 0, totalDurationMin: 0 };
+  }
+
+  const matrix = await routesIntegrationService.computeMatrix(physicalStops, mode, { userId, tripId });
+  const keyOf = (s) => s.id || s.candidateId || `${s.sortOrder}:${s.title}`;
+  const indexByKey = new Map(physicalStops.map((s, idx) => [keyOf(s), idx]));
+
+  const updated = [];
+  const segments = [];
+  let totalDistanceKm = 0;
+  let totalDurationMin = 0;
+  let lastPhysicalIdx = null;
+  let lastPhysicalStop = null;
+
+  for (const act of activities) {
+    const curIdx = indexByKey.get(keyOf(act));
+    if (curIdx == null) {
+      updated.push({
+        ...act,
+        distanceFromPrevKm: null,
+        travelTimeFromPrevMin: null,
+      });
+      continue;
+    }
+
+    let distKm = 0;
+    let travelMin = 0;
+    if (lastPhysicalIdx !== null) {
+      distKm = Number(matrix.distancesKm[lastPhysicalIdx]?.[curIdx] || 0);
+      const rawMin = Number(matrix.durationsMin[lastPhysicalIdx]?.[curIdx] || 0);
+      const samePt =
+        lastPhysicalStop.latitude === act.latitude && lastPhysicalStop.longitude === act.longitude;
+      travelMin = samePt ? 0 : rawMin + bufferMin;
+      totalDistanceKm += distKm;
+      totalDurationMin += travelMin;
+      segments.push({
+        sortOrder: segments.length,
+        fromTempKey: lastPhysicalStop.candidateId || lastPhysicalStop.id,
+        toTempKey: act.candidateId || act.id,
+        mode: act.transportationMode || mode,
+        distanceMeters: Math.round(distKm * 1000),
+        durationSeconds: Math.max(0, (travelMin - bufferMin) * 60),
+        bufferSeconds: bufferMin * 60,
+        sourceProvider: matrix.method,
+        verificationStatus: matrix.isApproximate ? "ESTIMATED" : matrix.verificationStatus,
+        isApproximate: matrix.isApproximate,
+      });
+    }
+
+    updated.push({
+      ...act,
+      distanceFromPrevKm: lastPhysicalIdx !== null ? Math.round(distKm * 100) / 100 : 0,
+      travelTimeFromPrevMin: lastPhysicalIdx !== null ? travelMin : 0,
+    });
+    lastPhysicalIdx = curIdx;
+    lastPhysicalStop = act;
+  }
+
+  return {
+    activities: updated,
+    segments,
+    totalDistanceKm: Math.round(totalDistanceKm * 100) / 100,
+    totalDurationMin: Math.round(totalDurationMin),
   };
 }
