@@ -52,12 +52,16 @@ export function validateAndRepairItinerary({
   stays,
   transport,
   unchangedDays = [],
+  destinationNights,
+  transportSegments,
+  refreshRoutes = refreshDayDistancesSync,
 }) {
   const currentDays = days.map((day) => ({ ...day, activities: day.activities.map((activity) => ({ ...activity })) }));
-  const priceTrip = () => calculateDeterministicTripBudget({ trip, days: [...currentDays, ...unchangedDays], stays, transport });
+  const priceTrip = () => calculateDeterministicTripBudget({ trip, days: [...currentDays, ...unchangedDays], stays, transport, destinationNights, transportSegments });
   const validateTrip = (budgetSummary) => validateGeneratedItinerary({
     trip, days: currentDays, candidates, budgetSummary, unchangedDays,
   });
+  if (refreshRoutes !== refreshDayDistancesSync) currentDays.forEach(refreshRoutes);
   let budgetSummary = priceTrip();
   let report = validateTrip(budgetSummary);
 
@@ -68,7 +72,7 @@ export function validateAndRepairItinerary({
       const day = currentDays.find((d) => d.dayNumber === v.dayNumber);
       if (!day) continue;
 
-      if (v.code === "TIME_OVERLAP" || v.code === "INSUFFICIENT_TRAVEL_TIME") {
+      if (!day.window && (v.code === "TIME_OVERLAP" || v.code === "INSUFFICIENT_TRAVEL_TIME")) {
         // Shift unlocked subsequent activities forward monotonically
         day.activities.sort((a, b) => (a.startMinute ?? 0) - (b.startMinute ?? 0));
         for (let i = 1; i < day.activities.length; i++) {
@@ -86,13 +90,15 @@ export function validateAndRepairItinerary({
             changed = true;
           }
         }
-      } else if (v.code === "CLOSED_DAY" || v.code === "UNGROUNDED_PLACE" || v.code === "PLACES_TO_AVOID") {
-        const idx = day.activities.findIndex(
-          (a) => !a.isLocked && a.title === v.activityTitle
-        );
+      } else if (["CLOSED_DAY", "UNGROUNDED_PLACE", "PLACES_TO_AVOID", "INVALID_DURATION",
+        "OUTSIDE_OPENING_HOURS", "OUTSIDE_TRAVEL_WINDOW", "TIME_OVERLAP", "INSUFFICIENT_TRAVEL_TIME"].includes(v.code)) {
+        let idx = day.activities.findIndex((a) => !a.isLocked && a.title === v.activityTitle);
+        if (idx === -1 && v.previousActivityTitle) {
+          idx = day.activities.findIndex((a) => !a.isLocked && a.title === v.previousActivityTitle);
+        }
         if (idx !== -1) {
           day.activities.splice(idx, 1);
-          refreshDayDistancesSync(day);
+          refreshRoutes(day);
           changed = true;
         }
       } else if (v.code === "DAILY_TRAVEL_LIMIT_EXCEEDED" && day.activities.length > 1) {
@@ -102,7 +108,7 @@ export function validateAndRepairItinerary({
         if (removableIdx !== -1) {
           const actualIdx = day.activities.length - 1 - removableIdx;
           day.activities.splice(actualIdx, 1);
-          refreshDayDistancesSync(day);
+          refreshRoutes(day);
           changed = true;
         }
       }
@@ -147,7 +153,7 @@ export function validateAndRepairItinerary({
       }
       if (!bestTarget) break;
       bestTarget.day.activities.splice(bestTarget.idx, 1);
-      refreshDayDistancesSync(bestTarget.day);
+      refreshRoutes(bestTarget.day);
       trimmedCount += 1;
       budgetSummary = priceTrip();
       report = validateTrip(budgetSummary);

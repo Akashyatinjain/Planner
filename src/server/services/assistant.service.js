@@ -723,6 +723,7 @@ async function applyTripActionTx(tx, trip, action, route) {
         dayId: action.payload.dayId,
         fromActivityId: action.payload.fromActivityId || null,
         delayMinutes: action.payload.delayMinutes,
+        trip,
       });
       break;
     case "SWAP_DAYS": {

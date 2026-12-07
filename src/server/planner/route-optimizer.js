@@ -1,3 +1,4 @@
+import { isJourneyBlock } from "@/lib/trip-timing";
 import { routesIntegrationService } from "@/server/integrations/maps/routes.service";
 
 const BUFFER_BY_MODE_MIN = {
@@ -11,10 +12,17 @@ function resolveEffectiveMode(tripModes = []) {
   if (!Array.isArray(tripModes) || tripModes.length === 0) return "DRIVING";
   const upper = tripModes.map((m) => String(m).toUpperCase());
   if (upper.includes("WALKING") && upper.length === 1) return "WALKING";
-  if (upper.includes("PUBLIC_TRANSPORT")) return "TRANSIT";
+  if (upper.includes("PUBLIC_TRANSPORT") || upper.includes("TRANSIT")) return "TRANSIT";
   if (upper.includes("CYCLING") || upper.includes("RENTAL_SCOOTER")) return "CYCLING";
   if (upper.includes("CAR") || upper.includes("MOTORCYCLE")) return "DRIVING";
   return "DRIVING";
+}
+
+export function isTimelineStop(activity) {
+  return !isJourneyBlock(activity) && Boolean(
+    activity.candidateId || activity.placeReferenceId || activity.placeId || activity.isLocked ||
+    (activity.latitude != null && activity.longitude != null)
+  );
 }
 
 function totalsFromOrder(order, distancesKm, durationsMin, bufferMin) {
@@ -198,8 +206,19 @@ export async function optimizeClusterRoute(stops, {
   const polyline = deferPolyline ? null : await routesIntegrationService.computePolyline(orderedRoutable, mode);
   const changed = finalOrder.some((v, idx) => v !== idx);
 
+  function refreshTimeline(activities) {
+    let previous = null;
+    for (const [sortOrder, activity] of activities.entries()) {
+      activity.sortOrder = sortOrder;
+      if (!isTimelineStop(activity)) continue;
+      Object.assign(activity, travelBetween(previous, activity));
+      activity.transportationMode = previous ? mode : activity.transportationMode;
+      previous = activity;
+    }
+  }
+
   async function summarizeTimeline(activities) {
-    const physicalStops = activities.filter((act) => act.candidateId || act.isLocked);
+    const physicalStops = activities.filter(isTimelineStop);
     const segments = [];
     let totalDistanceKm = 0;
     let totalDurationMin = 0;
@@ -242,6 +261,7 @@ export async function optimizeClusterRoute(stops, {
     orderedStops: preserveOrder ? stops : [...orderedRoutable, ...nonRoutable],
     travelBetween,
     summarizeTimeline,
+    refreshTimeline,
     segments,
     polyline,
     originalDistanceKm: originalTotals.distanceKm,

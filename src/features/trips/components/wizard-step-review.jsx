@@ -8,12 +8,12 @@ import { formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
 const PIPELINE_STEPS = [
-  { stage: "QUEUED", label: "Queued itinerary job..." },
-  { stage: "FETCHING_DATA", label: "Fetching verified places, stays & transit..." },
-  { stage: "VERIFYING_PLACES", label: "Scoring candidates & spatial day clustering..." },
-  { stage: "GENERATING", label: "Running AI personalization over verified catalog..." },
-  { stage: "OPTIMIZING_ROUTES", label: "Computing road matrix & 2-opt route sequence..." },
-  { stage: "VALIDATING", label: "Verifying schedules, opening hours & deterministic budget..." },
+  { stage: "QUEUED", label: "Waiting to start…" },
+  { stage: "FETCHING_DATA", label: "Looking up places and travel information…" },
+  { stage: "VERIFYING_PLACES", label: "Finding stops that fit your trip…" },
+  { stage: "OPTIMIZING_ROUTES", label: "Planning routes and travel buffers…" },
+  { stage: "GENERATING", label: "Adding tips for your scheduled stops…" },
+  { stage: "VALIDATING", label: "Checking the plan and saving your itinerary…" },
 ];
 
 export function WizardStepReview({
@@ -73,8 +73,8 @@ export function WizardStepReview({
           <p>
             <strong>Door-to-Door Schedule:</strong>{" "}
             {form.originDepartureTime ? `Leave origin ${form.originDepartureTime} • ` : ""}
-            Reach {form.arrivalTime || "Flexible"} → Leave {form.departureTime || "Flexible"}
-            {form.requiredReturnTime
+            Arrive {form.arrivalDate || form.startDate} {form.arrivalTime || "(time flexible)"} · Leave {form.endDate} {form.departureTime || "(time flexible)"}
+            {form.isRoundTrip && form.requiredReturnTime
               ? ` • Back by ${form.requiredReturnDate || form.endDate} ${form.requiredReturnTime}`
               : ""}
           </p>
@@ -155,21 +155,22 @@ export function WizardStepReview({
         requiredReturnDateId="review-return-date"
         requiredReturnTimeId="review-return-time"
         originDepartureTime={form.originDepartureTime || ""}
+        arrivalDate={form.arrivalDate || ""}
         arrivalTime={form.arrivalTime || ""}
         departureTime={form.departureTime || ""}
         requiredReturnDate={form.requiredReturnDate || ""}
         requiredReturnTime={form.requiredReturnTime || ""}
-        minReturnDate={form.startDate || ""}
+        startDate={form.startDate}
+        endDate={form.endDate}
+        isRoundTrip={form.isRoundTrip}
         onOriginDepartureChange={(val) => updateForm?.({ originDepartureTime: val })}
+        onArrivalDateChange={(value) => updateForm?.({ arrivalDate: value })}
         onArrivalChange={(val) => updateForm?.({ arrivalTime: val })}
         onDepartureChange={(val) => updateForm?.({ departureTime: val })}
         onRequiredReturnDateChange={(val) => updateForm?.({ requiredReturnDate: val })}
         onRequiredReturnTimeChange={(val) => updateForm?.({ requiredReturnTime: val })}
-        transportModes={form.transportModes}
-        isSameDay={Boolean(form.startDate && form.endDate && form.startDate === form.endDate)}
         disabled={generating || !updateForm}
-        title="Arrival & Leaving Times Before Preparing Itinerary"
-        description="Confirm door-to-door origin departure, destination arrival/leaving, and any final return deadline before generating your schedule."
+        title="Review your travel times"
       />
 
       {generating && (

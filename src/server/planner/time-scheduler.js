@@ -1,3 +1,4 @@
+import { isJourneyBlock } from "@/lib/trip-timing";
 import { dailyFoodMinor } from "./budget-calculator";
 
 const WEEKDAY_NAMES = [
@@ -33,10 +34,11 @@ const SHORT_DAYS = {
  */
 export function parseTimeToMinutes(hhmm) {
   if (!hhmm || typeof hhmm !== "string") return null;
-  const match = hhmm.trim().match(/^(\d{1,2}):(\d{2})/);
+  const match = hhmm.trim().match(/^(\d{1,2}):(\d{2})$/);
   if (!match) return null;
   const h = Number(match[1]);
   const m = Number(match[2]);
+  if (h === 24 && m === 0) return 1440;
   if (h < 0 || h > 23 || m < 0 || m > 59) return null;
   return h * 60 + m;
 }
@@ -45,7 +47,7 @@ export function parseTimeToMinutes(hhmm) {
  * Format integer minutes (0..1439) cleanly as "HH:MM".
  */
 export function formatMinutesToTime(minutes) {
-  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(minutes)));
+  const clamped = Math.max(0, Math.min(1440, Math.round(minutes)));
   const hh = String(Math.floor(clamped / 60)).padStart(2, "0");
   const mm = String(clamped % 60).padStart(2, "0");
   return `${hh}:${mm}`;
@@ -76,101 +78,72 @@ export function evaluateOpeningHoursForDate({
   const dowIdx = dateObj.getUTCDay();
   const dowName = WEEKDAY_NAMES[dowIdx];
 
-  if (
-    Array.isArray(weeklyClosedDays) &&
-    weeklyClosedDays.some((d) => String(d).toLowerCase().includes(dowName))
-  ) {
-    return {
-      status: "VERIFIED",
-      isOpenDay: false,
-      openMinute: null,
-      closeMinute: null,
-      warning: `Closed on ${dowName}s per venue record.`,
-    };
-  }
+  const closed = { status: "VERIFIED", isOpenDay: false, openMinute: null, closeMinute: null, windows: [], warning: "Closed on the selected weekday." };
+  const unknown = { status: "UNVERIFIED", isOpenDay: true, openMinute: null, closeMinute: null, windows: null, warning: "Check opening hours with the venue before visiting." };
+  if (weeklyClosedDays.some((day) => {
+    const label = String(day).toLowerCase().trim();
+    return label === dowName || SHORT_DAYS[label] === dowIdx;
+  })) return closed;
+  if (typeof openingHoursText !== "string" || !openingHoursText.trim()) return unknown;
 
-  if (!openingHoursText || typeof openingHoursText !== "string") {
-    return {
-      status: "UNVERIFIED",
-      isOpenDay: true,
-      openMinute: null,
-      closeMinute: null,
-      warning: "Opening hours unverified — confirm hours locally before visiting.",
-    };
+  const source = openingHoursText.trim().toLowerCase().replace(/\s+/g, " ");
+  if (/^(24\/7|open 24 hours|24 hours)$/.test(source)) {
+    return { status: "VERIFIED", isOpenDay: true, openMinute: 0, closeMinute: 1440, windows: [[0, 1440]], warning: null };
   }
-
-  const text = openingHoursText.trim().replace(/\s+/g, " ");
-  const weekdayHours = text
-    .split("|")
-    .find((entry) => entry.trim().toLowerCase().startsWith(`${dowName}:`));
-  const hours = weekdayHours ?? text;
-  const lower = hours.toLowerCase();
-  if (lower.includes("24/7") || lower.includes("24 hours") || lower.includes("open 24 hours")) {
-    return {
-      status: "VERIFIED",
-      isOpenDay: true,
-      openMinute: 0,
-      closeMinute: 23 * 60 + 59,
-      warning: null,
-    };
-  }
-
-  // Check OSM-like "Tu-Su 09:00-17:00" or "Monday: Closed"
-  if (lower.includes(`${dowName}: closed`) || lower.includes(`${dowName.slice(0, 3)}: closed`)) {
-    return {
-      status: "VERIFIED",
-      isOpenDay: false,
-      openMinute: null,
-      closeMinute: null,
-      warning: `Venue closed on ${dowName}.`,
-    };
-  }
-
-  // Extract explicit HH:MM-HH:MM window
-  const hhmmRange = hours.match(/(\d{1,2}:\d{2})\s*(am|pm)?\s*[-–—]\s*(\d{1,2}:\d{2})\s*(am|pm)?/i);
-  if (hhmmRange) {
-    const fromClock = (clock, meridiem) => {
-      if (clock === "24:00") return 24 * 60;
-      const minute = parseTimeToMinutes(clock);
-      if (!meridiem || minute == null) return minute;
-      return (minute % 720) + (meridiem.toLowerCase() === "pm" ? 720 : 0);
-    };
-    const openMinute = fromClock(hhmmRange[1], hhmmRange[2]);
-    const closeMinute = fromClock(hhmmRange[3], hhmmRange[4]);
-    // Check if Mo-Fr / Tu-Su excludes current day
-    const dayRangeMatch = lower.match(
-      /\b(mo|mon|tu|tue|we|wed|th|thu|fr|fri|sa|sat|su|sun)\s*-\s*(mo|mon|tu|tue|we|wed|th|thu|fr|fri|sa|sat|su|sun)\b/
-    );
-    if (dayRangeMatch) {
-      const startDow = SHORT_DAYS[dayRangeMatch[1]];
-      const endDow = SHORT_DAYS[dayRangeMatch[2]];
-      const inRange =
-        startDow <= endDow
-          ? dowIdx >= startDow && dowIdx <= endDow
-          : dowIdx >= startDow || dowIdx <= endDow;
-      if (!inRange) {
-        return {
-          status: "VERIFIED",
-          isOpenDay: false,
-          openMinute,
-          closeMinute,
-          warning: `Outside listed open days (${dayRangeMatch[0]}).`,
-        };
+  const entries = source.split("|").map((entry) => entry.trim());
+  const weekly = entries.some((entry) => WEEKDAY_NAMES.some((name) => entry.startsWith(name + ":")));
+  const shortDay = "(mo|mon|tu|tue|we|wed|th|thu|fr|fri|sa|sat|su|sun)";
+  const clockRange = /(\d{1,2}(?::\d{2})?)\s*(am|pm)?\s*[-–—]\s*(\d{1,2}(?::\d{2})?)\s*(am|pm)?/gi;
+  const toClock = (value, meridiem) => {
+    const minute = parseTimeToMinutes(value.includes(":") ? value : value + ":00");
+    if (minute == null || !meridiem) return minute;
+    const hour = Number(value.split(":")[0]);
+    return hour >= 1 && hour <= 12 ? minute % 720 + (meridiem === "pm" ? 720 : 0) : null;
+  };
+  const windows = [];
+  let recognized = false;
+  let matchesDay = false;
+  for (const entry of weekly ? entries : source.split(";")) {
+    let hours = entry.trim();
+    let dayMatches = true;
+    if (weekly) {
+      const separator = hours.indexOf(":");
+      if (separator < 0 || !WEEKDAY_NAMES.includes(hours.slice(0, separator))) continue;
+      dayMatches = hours.slice(0, separator) === dowName;
+      hours = hours.slice(separator + 1).trim();
+    } else {
+      const prefix = new RegExp("^" + shortDay + "(?:\\s*-\\s*" + shortDay + ")?\\s+").exec(hours);
+      if (prefix) {
+        const first = SHORT_DAYS[prefix[1]];
+        const last = SHORT_DAYS[prefix[2]] ?? first;
+        dayMatches = first <= last ? dowIdx >= first && dowIdx <= last : dowIdx >= first || dowIdx <= last;
+        hours = hours.slice(prefix[0].length);
       }
     }
-
-    if (openMinute != null && closeMinute != null && closeMinute > openMinute) {
-      return { status: "VERIFIED", isOpenDay: true, openMinute, closeMinute, warning: null };
+    recognized = true;
+    if (!dayMatches) continue;
+    matchesDay = true;
+    if (hours === "closed" || hours === "off") continue;
+    if (hours === "open 24 hours" || hours === "24 hours") {
+      windows.push([0, 1440]);
+      continue;
+    }
+    const ranges = [...hours.matchAll(clockRange)];
+    const separators = hours.replace(clockRange, "").trim();
+    if (!ranges.length || /[^,\s]/.test(separators)) return unknown;
+    for (const [, start, startPeriod, end, endPeriod] of ranges) {
+      // If AM/PM appears only once, the opening time can be ambiguous.
+      if (Boolean(startPeriod) !== Boolean(endPeriod)) return unknown;
+      const open = toClock(start, startPeriod);
+      const close = toClock(end, endPeriod);
+      if (open == null || close == null || close <= open) return unknown;
+      windows.push([open, close]);
     }
   }
-
-  return {
-    status: "UNVERIFIED",
-    isOpenDay: true,
-    openMinute: null,
-    closeMinute: null,
-    warning: "Opening hours format unconfirmed — verify venue hours before arrival.",
-  };
+  if (!recognized || (!matchesDay && weekly)) return unknown;
+  if (!windows.length) return closed;
+  windows.sort(([a], [b]) => a - b);
+  return { status: "VERIFIED", isOpenDay: true, openMinute: windows[0][0], closeMinute: windows.at(-1)[1], windows, warning: null };
 }
 
 /**
@@ -198,10 +171,11 @@ export function scheduleDayTimeline({
   journeyPlan = null,
   cityName = null,
 }) {
+  const window = journeyPlan?.windows?.get(dayNumber);
   const arrivalMin = dayNumber === 1 ? parseTimeToMinutes(trip.arrivalTime) : null;
   const departureMin = dayNumber === daysCount ? parseTimeToMinutes(trip.departureTime) : null;
   const airportTransfer = trip.transportModes?.includes("FLIGHT");
-  const wakeMin = Math.max(
+  const wakeMin = window?.startMinute ?? Math.max(
     parseTimeToMinutes(trip.preferredWakeTime) ?? 8 * 60 + 30,
     dayNumber === 1 && journeyPlan?.day1AvailableStartMin != null
       ? journeyPlan.day1AvailableStartMin
@@ -216,7 +190,7 @@ export function scheduleDayTimeline({
     journeyPlan && dayNumber === journeyPlan.returnDepartDayNumber
       ? journeyPlan.lastDaySightseeingCutoffMin
       : null;
-  const maxEndMin = Math.min(
+  const maxEndMin = window?.endMinute ?? Math.min(
     preferredEnd,
     journeyCutoff ?? preferredEnd,
     departureMin == null ? preferredEnd : departureMin - (airportTransfer ? 150 : 60)
@@ -225,7 +199,7 @@ export function scheduleDayTimeline({
 
   // Merge user-locked stops, unavailable personal slots, and Door-to-Door logistics anchors for this day
   const blockedAnchors = (Array.isArray(trip.unavailableSlots) ? trip.unavailableSlots : [])
-    .filter((slot) => !slot.dayNumber || Number(slot.dayNumber) === dayNumber)
+    .filter((slot) => slot.date ? String(slot.date).slice(0, 10) === localDate : !slot.dayNumber || Number(slot.dayNumber) === dayNumber)
     .map((slot, idx) => ({
       candidateId: `blocked:${dayNumber}:${idx}`,
       title: slot.label || "Unavailable / Personal Commitment",
@@ -246,7 +220,7 @@ export function scheduleDayTimeline({
     ...item,
     startTime: formatMinutesToTime(item.startMinute),
     endTime: formatMinutesToTime(item.endMinute),
-    durationMinutes: Math.max(15, item.endMinute - item.startMinute),
+    durationMinutes: item.endMinute - item.startMinute,
   }));
 
   const combinedLockedInput = [
@@ -292,7 +266,7 @@ export function scheduleDayTimeline({
     : "";
 
   function leg(from, to) {
-    if (!from) return { distanceFromPrevKm: 0, travelTimeFromPrevMin: 0 };
+    if (!from || isJourneyBlock(from) || isJourneyBlock(to)) return { distanceFromPrevKm: 0, travelTimeFromPrevMin: 0 };
     return (
       travelBetween?.(from, to) || {
         distanceFromPrevKm: to.distanceFromPrevKm || 0,
@@ -402,8 +376,8 @@ export function scheduleDayTimeline({
     const transfer = leg(previousStop, stop);
     transitUsed += transfer.travelTimeFromPrevMin;
     scheduled.push({ ...stop, ...transfer });
-    previousStop = stop;
-    cursor = Math.max(cursor, stop.endMinute + restBufferMin);
+    if (!isJourneyBlock(stop)) previousStop = stop;
+    cursor = Math.max(cursor, stop.endMinute + (isJourneyBlock(stop) ? 0 : restBufferMin));
   }
 
   for (const stop of stops.filter((candidate) => !candidate.isLocked)) {
@@ -418,63 +392,57 @@ export function scheduleDayTimeline({
     }
 
     const duration = Math.min(180, Math.max(30, stop.estimatedDurationMin || 75));
-    let transfer = leg(previousStop, stop);
-    const earliest = Math.max(stop.visitWindowStart ?? 0, hours.openMinute ?? 0);
-    let start = Math.max(cursor + transfer.travelTimeFromPrevMin, earliest);
-    const closing = Math.min(hours.closeMinute ?? maxEndMin, maxEndMin);
-    const foodStop =
-      stop.activityType === "FOOD" || /food|restaurant|cafe|catering/i.test(stop.category || "");
+    const queue = Math.max(0, stop.queueTimeMin || 0);
+    const earliest = stop.visitWindowStart ?? 0;
+    const foodStop = stop.activityType === "FOOD" || /food|restaurant|cafe|catering/i.test(stop.category || "");
+    const lunchDuration = mealPrefs.lunch === "SITDOWN" ? 55 : 45;
+    let plannedVisit = null;
+    let pausedForLunch = null;
+    const checkpoint = { cursor, lockedIndex, previousStop, transitUsed, count: scheduled.length };
 
-    while (lockedIndex < locked.length) {
-      const lockedStop = locked[lockedIndex];
-      const timeToLocked = leg(stop, lockedStop).travelTimeFromPrevMin;
-      if (start + duration + timeToLocked + restBufferMin <= lockedStop.startMinute) break;
+    do {
+      const next = locked[lockedIndex];
+      const transfer = leg(previousStop, stop);
+      const transferToNext = next ? leg(stop, next).travelTimeFromPrevMin : 0;
+      const closing = Math.min(maxEndMin, stop.visitWindowEnd ?? maxEndMin,
+        next ? next.startMinute - transferToNext - restBufferMin : maxEndMin);
+      const findSlot = (ready) => {
+        for (const [open, close] of hours.windows || [[0, maxEndMin]]) {
+          const start = Math.max(ready + transfer.travelTimeFromPrevMin, earliest, open);
+          const end = start + duration + queue;
+          if (end <= Math.min(closing, close)) return { start, end, transfer };
+        }
+        return null;
+      };
+
+      plannedVisit = findSlot(cursor);
+      if (plannedVisit && !lunchCovered && mealPrefs.lunch !== "SKIP" && !foodStop &&
+        plannedVisit.end > 13 * 60 && cursor <= 14 * 60) {
+        const lunchStart = Math.max(750, cursor);
+        const afterLunch = findSlot(lunchStart + lunchDuration + restBufferMin);
+        if (afterLunch) {
+          plannedVisit = afterLunch;
+          pausedForLunch = lunchStart;
+        }
+      }
+      if (plannedVisit || !next || next.startMinute >= maxEndMin) break;
       addLocked();
-      transfer = leg(previousStop, stop);
-      start = Math.max(cursor + transfer.travelTimeFromPrevMin, earliest);
-    }
+    } while (true);
 
-    const lunchStart = Math.max(12 * 60 + 30, cursor);
-    const startAfterLunch = Math.max(
-      start,
-      lunchStart + 45 + restBufferMin + transfer.travelTimeFromPrevMin
-    );
-    if (
-      !lunchCovered &&
-      mealPrefs.lunch !== "SKIP" &&
-      !foodStop &&
-      start + duration > 13 * 60 &&
-      lunchStart <= 14 * 60 &&
-      startAfterLunch + duration <= closing &&
-      (!locked[lockedIndex] ||
-        startAfterLunch +
-          duration +
-          leg(stop, locked[lockedIndex]).travelTimeFromPrevMin +
-          restBufferMin <=
-          locked[lockedIndex].startMinute)
-    ) {
-      meal(lunchStart, "LUNCH");
-      lunchCovered = true;
-      start = startAfterLunch;
-    }
-
-    const available = closing - start;
-    const timeToNextLocked = locked[lockedIndex]
-      ? leg(stop, locked[lockedIndex]).travelTimeFromPrevMin
-      : 0;
-    if (
-      available < Math.min(duration, 45) ||
-      (trip.maxDailyTravelMinutes &&
-        transitUsed + transfer.travelTimeFromPrevMin + timeToNextLocked >
-          trip.maxDailyTravelMinutes)
-    ) {
-      skipped.push(
-        `${stop.name}: opening hours, time window or daily travel limit could not fit this stop.`
-      );
+    if (!plannedVisit || (trip.maxDailyTravelMinutes &&
+      transitUsed + plannedVisit.transfer.travelTimeFromPrevMin +
+        (locked[lockedIndex] ? leg(stop, locked[lockedIndex]).travelTimeFromPrevMin : 0) > trip.maxDailyTravelMinutes)) {
+      ({ cursor, lockedIndex, previousStop, transitUsed } = checkpoint);
+      scheduled.length = checkpoint.count;
+      skipped.push(`${stop.name}: opening hours, time window or daily travel limit could not fit this stop.`);
       continue;
     }
 
-    const end = start + Math.min(duration, available);
+    if (pausedForLunch != null) {
+      meal(pausedForLunch, "LUNCH");
+      lunchCovered = true;
+    }
+    const { start, end, transfer } = plannedVisit;
     if (foodStop && start >= 690 && start < 900) lunchCovered = true;
     const stopLat = stop.latitude ?? null;
     const stopLng = stop.longitude ?? null;
@@ -555,7 +523,7 @@ export function scheduleDayTimeline({
     if (breakfast != null) meal(breakfast, "BREAKFAST");
   }
   if (!lunchCovered && mealPrefs.lunch !== "SKIP") {
-    const lunch = openWindow(12 * 60, 15 * 60, 45);
+    const lunch = openWindow(12 * 60, 15 * 60, mealPrefs.lunch === "SITDOWN" ? 55 : 45);
     if (lunch != null) meal(lunch, "LUNCH");
   }
   if (
@@ -577,21 +545,22 @@ export function scheduleDayTimeline({
   if (
     daysCount > 1 &&
     trip.includesAccommodation !== false &&
-    (dayNumber === 1 || dayNumber === daysCount)
+    (journeyPlan ? Boolean(baseStay) : true) &&
+    (dayNumber === (journeyPlan?.arrivalDayNumber ?? 1) || dayNumber === (journeyPlan?.returnDepartDayNumber ?? daysCount))
   ) {
-    const arrival = dayNumber === 1;
+    const arrival = dayNumber === (journeyPlan?.arrivalDayNumber ?? 1);
     const time = openWindow(
-      arrival ? Math.max(12 * 60, arrivalMin != null ? arrivalMin + 30 : 14 * 60) : wakeMin,
+      arrival ? parseTimeToMinutes(baseStay?.checkInTime) ?? 14 * 60 : wakeMin,
       arrival ? Math.min(maxEndMin, 21 * 60) : Math.min(maxEndMin, 11 * 60 + 30),
       30,
       10
     );
     if (time != null) {
       addBlock({
-        title: arrival ? "Hotel check-in & freshen up" : "Hotel check-out & luggage storage",
+        title: arrival ? "Accommodation check-in allowance" : "Accommodation check-out allowance",
         description: arrival
-          ? "Complete check-in or luggage drop, washroom refresh, and settle in before local sightseeing."
-          : "Settle room extras and store luggage cleanly ahead of your return departure.",
+          ? "Confirm check-in time and luggage options with your accommodation."
+          : "Confirm check-out time and arrange luggage storage if needed.",
         activityType: "ACCOMMODATION",
         anchorType: arrival ? "CHECK_IN" : "CHECK_OUT",
         priority: "MUST_VISIT",
@@ -655,14 +624,15 @@ export function scheduleDayTimeline({
     dayNumber,
     localDate,
     timezone,
+    window,
     dayType:
-      dayNumber === 1
+      window?.dayType ?? (dayNumber === 1
         ? "ARRIVAL"
         : dayNumber === daysCount
           ? "DEPARTURE"
           : journeyPlan && dayNumber === journeyPlan.returnDepartDayNumber
             ? "DEPARTURE"
-            : "EXPLORE",
+            : "EXPLORE"),
     skipped,
     activities: scheduled
       .sort((a, b) => a.startMinute - b.startMinute)

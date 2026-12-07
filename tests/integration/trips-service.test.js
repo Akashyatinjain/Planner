@@ -63,6 +63,10 @@ describe("Integration: Trip Service Lifecycle", () => {
       destinationName: "Manali, India",
       startDate: "2026-12-10",
       endDate: "2026-12-14",
+      arrivalDate: "2026-12-11",
+      arrivalTime: "06:30",
+      requiredReturnDate: "2026-12-15",
+      requiredReturnTime: "08:00",
       adultsCount: 2,
       childrenCount: 1,
       totalBudget: 10000,
@@ -77,6 +81,7 @@ describe("Integration: Trip Service Lifecycle", () => {
     expect(trip.timezone).toBe("Asia/Kolkata");
     expect(mockTripRepo.createWithDefaults).toHaveBeenCalledTimes(1);
     const repoArg = mockTripRepo.createWithDefaults.mock.calls[0][0];
+    expect(repoArg.data).toMatchObject({ arrivalDate: "2026-12-11", requiredReturnDate: "2026-12-15" });
     expect(repoArg.destinations[0].city).toBe("Manali");
     expect(repoArg.budgetCategories).toHaveLength(6);
     expect(repoArg.reservations).toMatchObject([{ title: "Hotel Himalayan" }]);

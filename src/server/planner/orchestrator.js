@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { isJourneyBlock, JOURNEY_ANCHOR_TYPES } from "@/lib/trip-timing";
 import { MAX_ITINERARY_DAYS } from "@/lib/constants";
 import { BadRequestError, ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { recordAuditLog } from "@/lib/audit";
@@ -11,7 +12,7 @@ import { itineraryRepository } from "@/server/repositories/itinerary.repository"
 import { majorToMinor } from "@/server/repositories/base";
 import { verifyAndFetchTravelData } from "./place-verifier";
 import { selectAndClusterCandidates } from "./candidate-selector";
-import { optimizeClusterRoute, recomputeDayRouteMetrics } from "./route-optimizer";
+import { optimizeClusterRoute } from "./route-optimizer";
 import { resolveDayLocalDate, scheduleDayTimeline } from "./time-scheduler";
 import { validateAndRepairItinerary } from "./constraint-solver";
 import { assignMultiCityDayPlans, buildDoorToDoorJourneyPlan } from "./journey-planner";
@@ -89,7 +90,7 @@ export async function runItineraryGeneration({
   const dayPlans = assignMultiCityDayPlans({
     trip: enrichedTrip,
     resolvedDestination: fetched.destination,
-    additionalDestinations: trip.additionalDestinations || [],
+    additionalDestinations: fetched.additionalDestinations || trip.additionalDestinations || [],
     daysCount: trip.durationDays,
   });
   const journeyPlan = buildDoorToDoorJourneyPlan({
@@ -99,16 +100,10 @@ export async function runItineraryGeneration({
     staysData: fetched.stays,
     reservations: trip.reservations || [],
     daysCount: trip.durationDays,
+    dayPlans,
   });
 
-  const SYSTEM_ANCHOR_TYPES = new Set([
-    "ORIGIN_DEPARTURE",
-    "OUTBOUND_TRANSIT",
-    "RETURN_TRANSIT",
-    "RETURN_ARRIVAL",
-    "PERSONAL_BLOCK",
-  ]);
-  const isUserLockedStop = (a) => a.isLocked && !SYSTEM_ANCHOR_TYPES.has(a.anchorType);
+  const isUserLockedStop = (activity) => activity.isLocked && !isJourneyBlock(activity);
 
   const maxPerDay = trip.pace === "RELAXED" ? 3 : trip.pace === "PACKED" ? 5 : 4;
   const unchangedDays = targetDayNumber ? trip.days.filter((day) => day.dayNumber !== targetDayNumber) : [];
@@ -128,6 +123,7 @@ export async function runItineraryGeneration({
     targetDayNumber,
     lockedStopCounts,
     dayPlans,
+    windows: journeyPlan.windows,
   });
   if (await checkCancelled(jobId)) return { cancelled: true };
 
@@ -136,21 +132,7 @@ export async function runItineraryGeneration({
     startDate: trip.startDate,
   });
 
-  // Stage 3: GENERATING (Phase H: Controlled AI Personalization referencing verified candidates)
-  if (!(await advanceStage(jobId, "GENERATING"))) return { cancelled: true };
-  const aiPersonalization = await personalizeItineraryWithAi({
-    trip: enrichedTrip,
-    dayBuckets: clustered.buckets,
-    advisories,
-    userId,
-  });
-  if (await checkCancelled(jobId)) return { cancelled: true };
-
-  const aiDayMap = new Map(
-    (aiPersonalization.ok ? aiPersonalization.data.days : []).map((d) => [d.dayNumber, d])
-  );
-
-  // Stage 4: OPTIMIZING_ROUTES & TIME SCHEDULING (Phases E & F)
+  // Schedule against your travel windows before adding AI guidance.
   if (!(await advanceStage(jobId, "OPTIMIZING_ROUTES"))) return { cancelled: true };
   const existingDaysByNumber = new Map(trip.days.map((d) => [d.dayNumber, d]));
   const targetNumbers = targetDayNumber
@@ -164,13 +146,7 @@ export async function runItineraryGeneration({
     const locked = (existingDay?.activities || []).filter(isUserLockedStop);
     const bucket = clustered.buckets.find((b) => b.dayNumber === dayNum);
     const dayPlan = dayPlans.find((p) => p.dayNumber === dayNum) || null;
-    const aiDay = aiDayMap.get(dayNum);
-
-    const tips = new Map((aiDay?.stopTips || []).map((tip) => [tip.candidateId, tip.tip]));
-    const dayStops = (bucket?.places || []).map((stop) => ({
-      ...stop,
-      notes: stop.district ? null : tips.get(stop.candidateId) || null,
-    }));
+    const dayStops = bucket?.places || [];
     const routeStops = [...locked, ...dayStops];
     const closeTogether = routeStops.every((a) => routeStops.every((b) =>
       (haversineDistanceKm(a.latitude, a.longitude, b.latitude, b.longitude) ?? Infinity) <= 1.4
@@ -215,14 +191,12 @@ export async function runItineraryGeneration({
       timezone: enrichedTrip.timezone,
       dayType: timeline.dayType || "EXPLORE",
       weatherRisk: dayWeatherRisk,
+      window: timeline.window,
       baseStayName: journeyPlan.baseStay?.name || null,
-      baseStayAddress: journeyPlan.baseStay?.address || null,
       baseStayLat: journeyPlan.baseStay?.latitude ?? null,
       baseStayLng: journeyPlan.baseStay?.longitude ?? null,
-      title: bucket?.title || aiDay?.title || `Exploring ${destShort}`,
-      description:
-        bucket?.description || aiDay?.description ||
-        (dayStops.length ? `Plan your visits around ${dayStops.slice(0, 2).map((stop) => stop.name).join(" and ")}.` : null),
+      title: timeline.dayType === "TRANSFER" ? "Travel day" : bucket?.title || `Exploring ${destShort}`,
+      description: null,
       activities: timeline.activities,
       skipped: timeline.skipped,
       isOptimized: optRoute.changed,
@@ -233,7 +207,6 @@ export async function runItineraryGeneration({
   if (await checkCancelled(jobId)) return { cancelled: true };
 
   // Stage 5: VALIDATING & REPAIR (Phases G & I)
-  if (!(await advanceStage(jobId, "VALIDATING"))) return { cancelled: true };
   const solved = validateAndRepairItinerary({
     trip: enrichedTrip,
     days: builtDays,
@@ -241,33 +214,68 @@ export async function runItineraryGeneration({
     stays: fetched.stays,
     transport: fetched.transport,
     unchangedDays,
+    destinationNights: journeyPlan.nights,
+    transportSegments: [...(trip.transportSegments || []).filter((segment) => segment.sourceProvider !== "ESTIMATE" || segment.isConfirmed), ...journeyPlan.transportSegmentSeeds],
+    refreshRoutes(day) {
+      routes.get(day.dayNumber).refreshTimeline(day.activities);
+    },
   });
   if (solved.validation.violations.length > 0) {
     throw new ValidationError(solved.validation.violations[0].message);
   }
 
   for (const day of solved.days) {
-    const recomputed = await recomputeDayRouteMetrics(day.activities, {
-      transportModes: trip.transportModes,
-      userId,
-      tripId,
-    });
-    day.activities = recomputed.activities;
+    const visits = day.activities.filter((activity) => activity.candidateId && !isJourneyBlock(activity));
+    if (visits.length > 0) {
+      day.description = "Scheduled visits include " + visits.slice(0, 3).map((activity) => activity.title).join(", ") + ".";
+    } else {
+      day.title = day.activities.some((activity) => activity.activityType === "TRANSPORTATION")
+        ? "Travel day" : "Flexible day";
+    }
     const route = await routes.get(day.dayNumber).summarizeTimeline(day.activities);
-    day.segments = recomputed.segments.length ? recomputed.segments : route.segments;
-    day.routeDistanceKm = recomputed.totalDistanceKm || route.totalDistanceKm;
-    day.routeDurationMin = recomputed.totalDurationMin || route.totalDurationMin;
+    day.segments = route.segments;
+    day.routeDistanceKm = route.totalDistanceKm;
+    day.routeDurationMin = route.totalDurationMin;
     day.polyline = route.polyline;
   }
+  if (!(await advanceStage(jobId, "GENERATING"))) return { cancelled: true };
+  const candidatesById = new Map(fetched.candidates.map((candidate) => [candidate.candidateId, candidate]));
+  const dayBuckets = solved.days.map((day) => ({
+    dayNumber: day.dayNumber,
+    places: day.activities.map((activity) => candidatesById.get(activity.candidateId)).filter(Boolean),
+  }));
+  const aiPersonalization = dayBuckets.some((day) => day.places.length) ? await personalizeItineraryWithAi({
+    trip: enrichedTrip,
+    dayBuckets,
+    advisories,
+    userId,
+  }) : { ok: false };
+  if (aiPersonalization.ok) {
+    const aiDayMap = new Map(aiPersonalization.data.days.map((day) => [day.dayNumber, day]));
+    for (const day of solved.days) {
+      const tips = new Map(aiDayMap.get(day.dayNumber)?.stopTips?.map(({ candidateId, tip }) => [candidateId, tip]));
+      for (const activity of day.activities) {
+        const candidate = candidatesById.get(activity.candidateId);
+        const tip = tips.get(activity.candidateId);
+        if (tip && candidate && !candidate.district) {
+          activity.notes = [activity.notes, tip].filter(Boolean).join(" ");
+        }
+      }
+    }
+  }
+  if (!(await advanceStage(jobId, "VALIDATING"))) return { cancelled: true };
   if (await checkCancelled(jobId)) return { cancelled: true };
 
   const combinedWarnings = Array.from(
     new Set([
-      ...solved.validation.warnings,
       ...journeyPlan.timingWarnings,
+      ...solved.validation.warnings,
       ...advisories.map((a) => a.message),
       ...(fetched.weather?.available === false && fetched.weather?.reason
         ? [fetched.weather.reason]
+        : []),
+      ...(solved.days.some((day) => routes.get(day.dayNumber).isApproximate && day.routeDurationMin > 0)
+        ? ["Some local transfers use estimated routes. Check the route and travel time before leaving."]
         : []),
       ...clustered.unmatchedMustVisits.map(
         (mv) => `Must-visit "${mv}" could not be matched automatically; add it manually if desired.`
@@ -293,12 +301,15 @@ export async function runItineraryGeneration({
   );
 
   const estimatedTotalMajor = solved.budgetSummary.estimatedTotalMinor / 100;
-  const aiSummary = aiPersonalization.ok
-    ? aiPersonalization.data.tripSummary
-    : `${trip.durationDays}-day itinerary for ${trip.destinationName}, with door-to-door logistics, scheduled visits, meal breaks and group cost estimates.`;
-  const travelTips = aiPersonalization.ok
-    ? aiPersonalization.data.travelTips
-    : ["Confirm local opening hours directly on venue pages prior to departure."];
+  const scheduledVisitCount = solved.days.reduce((total, day) =>
+    total + day.activities.filter((activity) => candidatesById.has(activity.candidateId)).length,
+    unchangedDays.reduce((total, day) => total + day.activities.filter((activity) =>
+      activity.placeId || activity.placeReferenceId ||
+      (activity.sourceReferences?.length && !isJourneyBlock(activity))
+    ).length, 0));
+
+  const aiSummary = `${trip.durationDays}-day itinerary for ${trip.destinationName} with ${scheduledVisitCount} scheduled ${scheduledVisitCount === 1 ? "visit" : "visits"} and estimated group costs.`;
+  const travelTips = ["Confirm local opening hours directly on venue pages prior to departure."];
   const generatedChecklist = generatePersonalizedChecklist({
     trip: enrichedTrip,
     weather: fetched.weather,
@@ -343,7 +354,11 @@ export async function runItineraryGeneration({
             model: aiPersonalization.ok ? aiPersonalization.model : null,
             validationMetrics: solved.validation.metrics,
             budgetDisclaimer: solved.budgetSummary.disclaimer,
+            timingWindows: targetDayNumber
+              ? { ...trip.aiMetadata?.timingWindows, [targetDayNumber]: journeyPlan.windows.get(targetDayNumber) }
+              : Object.fromEntries(journeyPlan.windows),
             pricingInputs: {
+              destinationNights: journeyPlan.nights,
               stays: {
                 currency: fetched.stays?.currency || "INR",
                 results: (fetched.stays?.results || []).map(({ tier, estimatedNightlyRate }) => ({ tier, estimatedNightlyRate })),
@@ -424,7 +439,7 @@ export async function runItineraryGeneration({
               dayId: d.existingId,
               OR: [
                 { isLocked: false },
-                { anchorType: { in: Array.from(SYSTEM_ANCHOR_TYPES) } },
+                { anchorType: { in: JOURNEY_ANCHOR_TYPES } },
               ],
             },
           });
@@ -441,7 +456,6 @@ export async function runItineraryGeneration({
               dayType: d.dayType || "EXPLORE",
               weatherRisk: d.weatherRisk || null,
               baseStayName: d.baseStayName || null,
-              baseStayAddress: d.baseStayAddress || null,
               baseStayLat: d.baseStayLat ?? null,
               baseStayLng: d.baseStayLng ?? null,
               title: d.title,
@@ -468,7 +482,6 @@ export async function runItineraryGeneration({
               dayType: d.dayType || "EXPLORE",
               weatherRisk: d.weatherRisk || null,
               baseStayName: d.baseStayName || null,
-              baseStayAddress: d.baseStayAddress || null,
               baseStayLat: d.baseStayLat ?? null,
               baseStayLng: d.baseStayLng ?? null,
               title: d.title,
@@ -569,47 +582,18 @@ export async function runItineraryGeneration({
         dayRecords.push(dayRow);
       }
 
-      // Persist stay, transport segment estimates & pre-trip checklist when full regeneration runs
-      if (!targetDayNumber && solved.budgetSummary.nights > 0 && trip.includesAccommodation !== false && fetched.stays?.results?.length && tx.accommodation?.count) {
-        const existingStayCount = await tx.accommodation.count({ where: { tripId } });
-        if (existingStayCount === 0) {
-          const chosenStay =
-            fetched.stays.results.find((r) => r.tier === trip.travelStyle) ||
-            fetched.stays.results[0];
-          await tx.accommodation.create({
-            data: {
-              tripId,
-              name: journeyPlan.baseStay?.name || chosenStay.name,
-              address: journeyPlan.baseStay?.address || trip.destinationName,
-              latitude: journeyPlan.baseStay?.latitude ?? enrichedTrip.destinationLat ?? null,
-              longitude: journeyPlan.baseStay?.longitude ?? enrichedTrip.destinationLng ?? null,
-              checkInTime: journeyPlan.baseStay?.checkInTime || "14:00",
-              checkOutTime: journeyPlan.baseStay?.checkOutTime || "11:00",
-              breakfastIncluded: Boolean(journeyPlan.baseStay?.breakfastIncluded),
-              luggageStorage: true,
-              checkInDate: trip.startDate,
-              checkOutDate: trip.endDate,
-              nights: chosenStay.nights,
-              roomsRequired: chosenStay.roomsRequired,
-              nightlyRateMinor: BigInt(majorToMinor(chosenStay.estimatedNightlyRate)),
-              totalCostMinor: BigInt(majorToMinor(chosenStay.estimatedTotalCost)),
-              currency: fetched.stays.currency || trip.currency,
-              roomType: chosenStay.tier,
-              sourceProvider: fetched.stays.sourceProvider,
-              bookingUrl: chosenStay.bookingUrl,
-              verificationStatus: "ESTIMATED",
-              isConfirmed: false,
-              notes: fetched.stays.disclaimer,
-            },
-          });
-        }
+      // Keep actual accommodation records separate from the planning allowance.
+      if (!targetDayNumber && tx.accommodation?.deleteMany) {
+        await tx.accommodation.deleteMany({
+          where: { tripId, isConfirmed: false, sourceProvider: { in: ["curated-budget-estimator", "hotel-provider-pending"] } },
+        });
       }
 
-      if (!targetDayNumber && journeyPlan.transportSegmentSeeds?.length && tx.transportSegment?.deleteMany) {
+      if (!targetDayNumber && tx.transportSegment?.deleteMany) {
         await tx.transportSegment.deleteMany({
-          where: { tripId, isConfirmed: false },
+          where: { tripId, sourceProvider: "ESTIMATE", isConfirmed: false },
         });
-        await tx.transportSegment.createMany({
+        if (journeyPlan.transportSegmentSeeds.length) await tx.transportSegment.createMany({
           data: journeyPlan.transportSegmentSeeds.map((seg) => ({
             tripId,
             ...seg,

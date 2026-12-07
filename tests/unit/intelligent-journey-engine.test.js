@@ -82,7 +82,7 @@ describe("Intelligent Door-to-Door Journey & Constraint Engine", () => {
     expect(plan.lastDaySightseeingCutoffMin).toBeLessThanOrEqual(20 * 60);
     expect(plan.returnDepartDayNumber).toBe(3);
     expect(plan.returnArrivesNextDay).toBe(true);
-    expect(plan.transportSegmentSeeds.some((s) => s.direction === "RETURN")).toBe(true);
+    expect(plan.transportSegmentSeeds.some((s) => s.legType === "RETURN")).toBe(true);
     expect(plan.assumptions.some((a) => a.includes("Solved backwards"))).toBe(true);
   });
 

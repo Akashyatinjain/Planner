@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { getTripTimingError } from "@/lib/trip-timing";
 import { requireTripAccess } from "@/lib/authorization";
 import { BadRequestError } from "@/lib/errors";
 import { calculateDurationDays } from "@/lib/utils";
@@ -144,8 +145,6 @@ export const tripService = {
       }
     }
 
-    const requiredReturnDate = data.requiredReturnDate ? new Date(data.requiredReturnDate) : null;
-
     const totalTravellers = data.adultsCount + data.childrenCount;
     const groupBudget = data.isPerPersonBudget
       ? roundMoney(mulMoney(data.totalBudget, totalTravellers))
@@ -213,9 +212,10 @@ export const tripService = {
         flexibleDates: data.flexibleDates,
         durationDays,
         originDepartureTime: data.originDepartureTime || null,
+        arrivalDate: data.arrivalDate || null,
         arrivalTime: data.arrivalTime || null,
         departureTime: data.departureTime || null,
-        requiredReturnDate,
+        requiredReturnDate: data.requiredReturnDate || null,
         requiredReturnTime: data.requiredReturnTime || null,
         travellerType: data.travellerType,
         adultsCount: data.adultsCount,
@@ -346,7 +346,6 @@ export const tripService = {
       expectedVersion,
       startDate,
       endDate,
-      requiredReturnDate,
       allocationPrefs,
       existingReservations,
       ...fields
@@ -354,9 +353,6 @@ export const tripService = {
     const patchData = {
       ...fields,
       ...(allocationPrefs !== undefined ? { allocationPrefs } : {}),
-      ...(requiredReturnDate !== undefined
-        ? { requiredReturnDate: requiredReturnDate ? new Date(requiredReturnDate) : null }
-        : {}),
     };
 
     if (fields.originName && (fields.originLat === undefined || fields.originLng === undefined)) {
@@ -415,21 +411,13 @@ export const tripService = {
       patchData.durationDays = calculateDurationDays(start, end);
     }
 
-    const effectiveDuration = patchData.durationDays ?? trip.durationDays;
-    const effectiveArrival =
-      patchData.arrivalTime !== undefined ? patchData.arrivalTime : trip.arrivalTime;
-    const effectiveDeparture =
-      patchData.departureTime !== undefined ? patchData.departureTime : trip.departureTime;
-    if (
-      effectiveDuration === 1 &&
-      effectiveArrival &&
-      effectiveDeparture &&
-      effectiveDeparture <= effectiveArrival
-    ) {
-      throw new BadRequestError(
-        "Leaving time must be later than arrival time on a single-day trip."
-      );
-    }
+    const timingError = getTripTimingError({
+      ...trip,
+      ...patchData,
+      startDate: patchData.localStartDate || trip.localStartDate || trip.startDate?.toISOString().slice(0, 10),
+      endDate: patchData.localEndDate || trip.localEndDate || trip.endDate?.toISOString().slice(0, 10),
+    });
+    if (timingError) throw new BadRequestError(timingError.message);
 
     const nextEffectiveAllocation = allocationPrefs ?? trip.allocationPrefs;
     const budgetChanged =
@@ -528,6 +516,7 @@ export const tripService = {
           unavailableSlots: source.unavailableSlots,
           mealPrefs: source.mealPrefs,
           originDepartureTime: source.originDepartureTime,
+          arrivalDate: source.arrivalDate,
           arrivalTime: source.arrivalTime,
           departureTime: source.departureTime,
           requiredReturnDate: source.requiredReturnDate,

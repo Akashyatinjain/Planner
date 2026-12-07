@@ -107,10 +107,7 @@ export async function verifyAndFetchTravelData({ trip, userId }) {
   const resolvedLng = trip.destinationLng ?? primaryCandidate?.longitude ?? null;
   const resolvedCountry = trip.destinationCountry || primaryCandidate?.country || null;
   const resolvedCity = trip.destinationCity || primaryCandidate?.city || null;
-  const timezone = resolveDestinationTimezone(
-    resolvedCountry,
-    trip.timezone || primaryCandidate?.timezone
-  );
+  const timezone = resolveDestinationTimezone(resolvedCountry, primaryCandidate?.timezone || trip.timezone);
 
   // Bounded parallel external retrieval (Places, Weather, Stays estimate, Transport estimate)
   const [placesRes, weatherRes, staysRes, transitRes, curatedDest] = await Promise.all([
@@ -194,13 +191,14 @@ export async function verifyAndFetchTravelData({ trip, userId }) {
     accessibilitySummary: p.accessibilitySummary || null,
     ...activityDetails(p.category || p.categories?.join(" "), p.description, trip, p.canonicalName),
     sourceUrl: p.sourceUrl || null,
-    verificationStatus: p.verificationStatus || "VERIFIED",
+    verificationStatus: p.verificationStatus || "UNVERIFIED",
     sourceProvider: p.provider,
   }));
 
   // Multi-city support: pull POIs for additionalDestinations as well
   const extraStops = Array.isArray(trip.additionalDestinations) ? trip.additionalDestinations : [];
-  for (const rawStop of extraStops.slice(0, 4)) {
+  const additionalDestinations = [];
+  for (const rawStop of extraStops) {
     const stopObj = typeof rawStop === "string" ? { name: rawStop } : rawStop;
     if (!stopObj?.name) continue;
     let sLat = stopObj.latitude ?? null;
@@ -210,6 +208,7 @@ export async function verifyAndFetchTravelData({ trip, userId }) {
       sLat = geo.results?.[0]?.latitude ?? null;
       sLng = geo.results?.[0]?.longitude ?? null;
     }
+    additionalDestinations.push({ ...stopObj, latitude: sLat, longitude: sLng });
     if (sLat != null && sLng != null) {
       const extraRes = await placesIntegrationService.searchNearbyPlaces({
         latitude: sLat,
@@ -243,7 +242,7 @@ export async function verifyAndFetchTravelData({ trip, userId }) {
           accessibilitySummary: ep.accessibilitySummary || null,
           ...activityDetails(ep.category || ep.categories?.join(" "), ep.description, trip, ep.canonicalName),
           sourceUrl: ep.sourceUrl || null,
-          verificationStatus: ep.verificationStatus || "VERIFIED",
+          verificationStatus: ep.verificationStatus || "UNVERIFIED",
           sourceProvider: ep.provider,
         });
       }
@@ -271,9 +270,6 @@ export async function verifyAndFetchTravelData({ trip, userId }) {
     const editorialAttractions = Array.isArray(effectiveCuratedDest.topAttractions)
       ? effectiveCuratedDest.topAttractions
       : [];
-    const editorialFood = Array.isArray(effectiveCuratedDest.localFood) ? effectiveCuratedDest.localFood : [];
-    const baseLat = resolvedLat ?? effectiveCuratedDest.latitude ?? null;
-    const baseLng = resolvedLng ?? effectiveCuratedDest.longitude ?? null;
 
     curatedCandidates.push(
       ...editorialAttractions.map((item, idx) => ({
@@ -284,8 +280,8 @@ export async function verifyAndFetchTravelData({ trip, userId }) {
         name: item.name,
         address: `${effectiveCuratedDest.name}, ${effectiveCuratedDest.country || "India"}`,
         cityName: effectiveCuratedDest.name,
-        latitude: item.latitude ?? (baseLat != null ? Number((baseLat + ((idx % 3) - 1) * 0.007).toFixed(5)) : null),
-        longitude: item.longitude ?? (baseLng != null ? Number((baseLng + (Math.floor(idx / 3) - 1) * 0.007).toFixed(5)) : null),
+        latitude: item.latitude ?? null,
+        longitude: item.longitude ?? null,
         category: item.category || "SIGHTSEEING",
         categories: [item.category || "SIGHTSEEING"],
         openingHoursText: null,
@@ -296,30 +292,6 @@ export async function verifyAndFetchTravelData({ trip, userId }) {
         estimatedDurationMin: 90,
         accessibilitySummary: null,
         ...activityDetails(item.category, item.description || item.note, trip, item.name),
-        sourceUrl: null,
-        verificationStatus: "ESTIMATED",
-        sourceProvider: "curated-editorial-guide",
-      })),
-      ...editorialFood.map((f, idx) => ({
-        candidateId: `editorial:${effectiveCuratedDest.slug || effectiveCuratedDest.id || "india"}:food:${idx}`,
-        placeReferenceId: null,
-        externalPlaceId: null,
-        provider: "curated-editorial-guide",
-        name: `${f.name} Dining Stop`,
-        address: `${effectiveCuratedDest.name}, ${effectiveCuratedDest.country || "India"}`,
-        cityName: effectiveCuratedDest.name,
-        latitude: baseLat != null ? Number((baseLat + 0.003 * (idx + 1)).toFixed(5)) : null,
-        longitude: baseLng != null ? Number((baseLng - 0.003 * (idx + 1)).toFixed(5)) : null,
-        category: "FOOD",
-        categories: ["FOOD", "Local food"],
-        openingHoursText: null,
-        openingHoursJson: null,
-        weeklyClosedDays: [],
-        rating: null,
-        reviewCount: null,
-        estimatedDurationMin: 60,
-        accessibilitySummary: null,
-        ...activityDetails("FOOD", f.note, trip, f.name),
         sourceUrl: null,
         verificationStatus: "ESTIMATED",
         sourceProvider: "curated-editorial-guide",
@@ -361,6 +333,7 @@ export async function verifyAndFetchTravelData({ trip, userId }) {
       source: destSearch.source,
     },
     candidates,
+    additionalDestinations,
     weather: weatherRes,
     stays: staysRes,
     transport: transitRes,

@@ -28,7 +28,7 @@ export const jobRepository = {
     });
   },
 
-  async reserveJob({ tripId, requestedById, targetDayNumber, requestKey, legacyKey }) {
+  async reserveJob({ tripId, requestedById, targetDayNumber, requestKey, legacyKey, timingUpdate }) {
     return prisma.$transaction(async (tx) => {
       // A trip row serializes reservation across web processes without changing its version.
       await lockTripWrites(tx, tripId);
@@ -71,6 +71,14 @@ export const jobRepository = {
         ]);
       }
 
+      if (timingUpdate) {
+        const { timingChanges, tripVersion } = timingUpdate;
+        const claim = await tx.trip.updateMany({
+          where: { id: tripId, version: tripVersion },
+          data: { ...timingChanges, version: { increment: 1 } },
+        });
+        if (claim.count === 0) throw new ConflictError("Trip changed while saving the travel times. Refresh and try again.");
+      }
       const job = await tx.generationJob.create({
         data: {
           tripId,

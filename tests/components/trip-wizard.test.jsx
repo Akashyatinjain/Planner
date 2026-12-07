@@ -131,16 +131,20 @@ it("lets user set destination arrival and leaving times right before preparing t
   vi.stubGlobal("fetch", fetchMock);
 
   render(<TripWizard />);
-  fireEvent.change(screen.getByLabelText(/Reaching Destination At/i), {
+  fireEvent.change(screen.getByLabelText(/^Arrival date$/i), {
+    target: { value: "2026-12-21" },
+  });
+  fireEvent.change(screen.getByLabelText(/^Arrival time$/i), {
     target: { value: "11:15" },
   });
-  fireEvent.change(screen.getByLabelText(/Leaving Destination At/i), {
+  fireEvent.change(screen.getByLabelText(/^Departure time$/i), {
     target: { value: "19:30" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Generate AI Itinerary" }));
 
   await waitFor(() => expect(pushMock).toHaveBeenCalledWith("/trips/timed-trip/itinerary"));
   const submittedTrip = JSON.parse(fetchMock.mock.calls[0][1].body);
+  expect(submittedTrip.arrivalDate).toBe("2026-12-21");
   expect(submittedTrip.arrivalTime).toBe("11:15");
   expect(submittedTrip.departureTime).toBe("19:30");
 });

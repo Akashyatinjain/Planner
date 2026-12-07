@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { MAX_ITINERARY_DAYS } from "@/lib/constants";
 import { requireTripAccess } from "@/lib/authorization";
 import { BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
+import { getTripTimingError, isJourneyBlock } from "@/lib/trip-timing";
 import { recordAuditLog } from "@/lib/audit";
 import { publishTripEvent } from "@/lib/realtime";
 import { roundMoney } from "@/lib/money";
@@ -12,7 +13,7 @@ import { itineraryRepository, mapActivityDto } from "@/server/repositories/itine
 import { jobRepository } from "@/server/repositories/job.repository";
 import { majorToMinor } from "@/server/repositories/base";
 import { enqueueItineraryGeneration } from "@/server/jobs/generation.queue";
-import { optimizeClusterRoute } from "@/server/planner/route-optimizer";
+import { isTimelineStop, optimizeClusterRoute } from "@/server/planner/route-optimizer";
 import {
   formatMinutesToTime,
   parseTimeToMinutes,
@@ -59,8 +60,10 @@ export const itineraryService = {
     {
       dayNumber = null,
       originDepartureTime = undefined,
+      arrivalDate = undefined,
       arrivalTime = undefined,
       departureTime = undefined,
+      requiredReturnDate = undefined,
       requiredReturnTime = undefined,
       idempotencyKey = null,
     } = {}
@@ -73,28 +76,19 @@ export const itineraryService = {
       throw new BadRequestError("Choose a day within the trip dates.");
     }
 
-    if (
-      originDepartureTime !== undefined ||
-      arrivalTime !== undefined ||
-      departureTime !== undefined ||
-      requiredReturnTime !== undefined
-    ) {
-      const nextArrival = arrivalTime !== undefined ? arrivalTime : trip.arrivalTime;
-      const nextDeparture = departureTime !== undefined ? departureTime : trip.departureTime;
-      if (trip.durationDays === 1 && nextArrival && nextDeparture && nextDeparture <= nextArrival) {
-        throw new BadRequestError(
-          "Leaving time must be later than destination arrival time on a single-day trip."
-        );
-      }
-      await prisma.trip.update({
-        where: { id: tripId },
-        data: {
-          ...(originDepartureTime !== undefined ? { originDepartureTime } : {}),
-          ...(arrivalTime !== undefined ? { arrivalTime } : {}),
-          ...(departureTime !== undefined ? { departureTime } : {}),
-          ...(requiredReturnTime !== undefined ? { requiredReturnTime } : {}),
-        },
+    const timingChanges = Object.fromEntries(
+      Object.entries({ originDepartureTime, arrivalDate, arrivalTime, departureTime, requiredReturnDate, requiredReturnTime })
+        .filter(([field, value]) => value !== undefined && (trip[field] ?? null) !== value)
+    );
+    if (Object.keys(timingChanges).length) {
+      if (dayNumber !== null) throw new BadRequestError("Generate the full itinerary after changing trip times.");
+      const issue = getTripTimingError({
+        ...trip,
+        ...timingChanges,
+        startDate: trip.localStartDate || trip.startDate.toISOString().slice(0, 10),
+        endDate: trip.localEndDate || trip.endDate.toISOString().slice(0, 10),
       });
+      if (issue) throw new BadRequestError(issue.message);
     }
 
     return enqueueItineraryGeneration({
@@ -102,6 +96,7 @@ export const itineraryService = {
       userId,
       targetDayNumber: dayNumber,
       idempotencyKey,
+      timingUpdate: Object.keys(timingChanges).length ? { timingChanges, tripVersion: trip.version } : undefined,
     });
   },
 
@@ -230,39 +225,54 @@ export const itineraryService = {
     });
     if (!day) throw new NotFoundError("Itinerary day not found.");
 
-    const optResult = await optimizeClusterRoute(day.activities, {
+    const routeStops = day.activities.filter(isTimelineStop).map((activity) =>
+      activity.isCompleted ? { ...activity, isLocked: true } : activity
+    );
+    const optResult = await optimizeClusterRoute(routeStops, {
+      deferPolyline: true,
       transportModes: [parsed.mode],
       userId,
       tripId,
     });
 
     // Re-compute monotonic schedule times cleanly after route reordering when unlocked
+    const window = trip.aiMetadata?.timingWindows?.[day.dayNumber];
     const airportTransfer = trip.transportModes?.includes("FLIGHT");
-    const arrivalFloorMin =
-      day.dayNumber === 1 && trip.arrivalTime
+    const arrivalDay = trip.arrivalDate || trip.localStartDate || trip.startDate?.toISOString().slice(0, 10);
+    const dayDate = day.localDate || day.date?.toISOString().slice(0, 10);
+    const arrivalFloorMin = window?.startMinute ?? (
+      (arrivalDay && dayDate ? arrivalDay === dayDate : day.dayNumber === 1) && trip.arrivalTime
         ? (parseTimeToMinutes(trip.arrivalTime) ?? 0) + (airportTransfer ? 90 : 45)
-        : 0;
-    const departureCeilingMin =
+        : 0);
+    const departureCeilingMin = window?.endMinute ?? (
       day.dayNumber === trip.durationDays && trip.departureTime
         ? (parseTimeToMinutes(trip.departureTime) ?? 23 * 60 + 30) - (airportTransfer ? 150 : 60)
-        : 23 * 60 + 30;
+        : 23 * 60 + 30);
     let cursorMin = Math.max(
       parseTimeToMinutes(trip.preferredWakeTime) ?? 8 * 60 + 30,
       arrivalFloorMin
     );
-    const rescheduled = optResult.orderedStops.map((act, idx) => {
-      if (act.isLocked) {
-        const end = parseTimeToMinutes(act.endTime);
-        if (end != null) cursorMin = Math.max(cursorMin, end + 10);
-        return { ...act, sortOrder: idx };
+    const moving = optResult.orderedStops.filter((activity) => !activity.isLocked);
+    let previousStop = null;
+    const rescheduled = day.activities.map((original, idx) => {
+      const fixed = original.isLocked || original.isCompleted || !isTimelineStop(original);
+      const act = fixed ? original : moving.shift();
+      const physical = isTimelineStop(act);
+      const transfer = physical ? optResult.travelBetween(previousStop, act) : {};
+      if (physical) previousStop = act;
+      if (fixed) {
+        const end = act.endMinute ?? parseTimeToMinutes(act.endTime);
+        if (end != null) cursorMin = Math.max(cursorMin, end + (isJourneyBlock(act) ? 0 : 10));
+        return { ...act, ...transfer, sortOrder: idx };
       }
-      const gap = idx > 0 ? Math.max(0, act.travelTimeFromPrevMin || 0) : 0;
-      const startMin = Math.max(cursorMin + gap, Math.max(8 * 60, arrivalFloorMin));
-      const dur = Math.max(30, act.durationMinutes || 60);
-      const endMin = Math.min(Math.max(startMin + 30, departureCeilingMin), startMin + dur);
+      const startMin = Math.max(cursorMin + transfer.travelTimeFromPrevMin, act.startMinute ?? 0);
+      const dur = act.durationMinutes || 60;
+      const endMin = startMin + dur;
+      if (endMin > departureCeilingMin) throw new BadRequestError("This route order cannot fit before the end of your travel window.");
       cursorMin = endMin + 10;
       return {
         ...act,
+        ...transfer,
         sortOrder: idx,
         startMinute: startMin,
         endMinute: endMin,
@@ -272,6 +282,13 @@ export const itineraryService = {
       };
     });
 
+    const validation = validateGeneratedItinerary({
+      trip,
+      days: [{ ...day, activities: rescheduled }],
+    });
+    if (!validation.valid) throw new BadRequestError(validation.violations[0].message);
+
+    const finalRoute = await optResult.summarizeTimeline(rescheduled);
     if (parsed.commit) {
       await prisma.$transaction(async (tx) => {
         await itineraryRepository.claimTripVersionTx(
@@ -299,9 +316,9 @@ export const itineraryService = {
         }
 
         await tx.routeSegment.deleteMany({ where: { tripId, dayId: day.id } });
-        if (optResult.segments.length > 0) {
+        if (finalRoute.segments.length > 0) {
           await tx.routeSegment.createMany({
-            data: optResult.segments.map((seg) => ({
+            data: finalRoute.segments.map((seg) => ({
               tripId,
               dayId: day.id,
               fromActivityId: seg.fromTempKey || null,
@@ -321,10 +338,10 @@ export const itineraryService = {
         await tx.itineraryDay.update({
           where: { id: day.id },
           data: {
-            routeDistanceKm: optResult.totalDistanceKm,
-            routeDurationMin: optResult.totalDurationMin,
-            estimatedTravelTimeMin: optResult.totalDurationMin,
-            routePolyline: optResult.polyline || Prisma.DbNull,
+            routeDistanceKm: finalRoute.totalDistanceKm,
+            routeDurationMin: finalRoute.totalDurationMin,
+            estimatedTravelTimeMin: finalRoute.totalDurationMin,
+            routePolyline: finalRoute.polyline || Prisma.DbNull,
             isOptimized: optResult.changed,
           },
         });
@@ -340,7 +357,7 @@ export const itineraryService = {
         details: {
           mode: parsed.mode,
           originalDistanceKm: optResult.originalDistanceKm,
-          optimizedDistanceKm: optResult.totalDistanceKm,
+          optimizedDistanceKm: finalRoute.totalDistanceKm,
         },
       });
       await publishTripEvent(tripId, "itinerary.updated", { actorId: userId });
@@ -348,6 +365,7 @@ export const itineraryService = {
 
     return {
       ...optResult,
+      ...finalRoute,
       orderedActivities: rescheduled.map((a) => ({
         ...a,
         estimatedCost: Number(a.estimatedCost || 0),
@@ -686,7 +704,7 @@ export const itineraryService = {
     return { reordered: true };
   },
 
-  async shiftDayScheduleTx(tx, { tripId, dayId, fromActivityId = null, delayMinutes }) {
+  async shiftDayScheduleTx(tx, { tripId, dayId, fromActivityId = null, delayMinutes, trip }) {
     const day = await tx.itineraryDay.findFirst({
       where: { id: dayId, tripId },
       include: { activities: { orderBy: { sortOrder: "asc" } } },
@@ -697,6 +715,7 @@ export const itineraryService = {
       ? Math.max(0, day.activities.findIndex((a) => a.id === fromActivityId))
       : 0;
     const shifted = [];
+    const proposed = day.activities.map((activity) => ({ ...activity }));
 
     for (let i = startIdx; i < day.activities.length; i++) {
       const act = day.activities[i];
@@ -709,21 +728,31 @@ export const itineraryService = {
       const nextStartStr = formatMinutesToTime(nextStart);
       const nextEndStr = formatMinutesToTime(nextEnd);
 
-      await tx.activity.update({
-        where: { id: act.id },
-        data: {
-          startMinute: nextStart,
-          endMinute: nextEnd,
-          startTime: nextStartStr,
-          endTime: nextEndStr,
-          timeSlot: resolveTimeSlotFromMinute(nextStart),
-          delayMinutes: (act.delayMinutes || 0) + delayMinutes,
-          version: { increment: 1 },
-        },
-      });
-      shifted.push({ id: act.id, title: act.title, startTime: nextStartStr, endTime: nextEndStr });
+      const data = {
+        startMinute: nextStart,
+        endMinute: nextEnd,
+        startTime: nextStartStr,
+        endTime: nextEndStr,
+        timeSlot: resolveTimeSlotFromMinute(nextStart),
+        delayMinutes: (act.delayMinutes || 0) + delayMinutes,
+      };
+      Object.assign(proposed[i], data);
+      shifted.push({ id: act.id, title: act.title, data });
     }
-    return { dayNumber: day.dayNumber, shiftedCount: shifted.length, shifted };
+    const tripPlan = trip || day.trip;
+    if (tripPlan) {
+      const validation = validateGeneratedItinerary({ trip: tripPlan, days: [{ ...day, activities: proposed }] });
+      if (!validation.valid) throw new BadRequestError(validation.violations[0].message);
+    }
+    for (const { id, data } of shifted) {
+      await tx.activity.update({ where: { id }, data: { ...data, version: { increment: 1 } } });
+    }
+
+    return {
+      dayNumber: day.dayNumber,
+      shiftedCount: shifted.length,
+      shifted: shifted.map(({ id, title, data }) => ({ id, title, startTime: data.startTime, endTime: data.endTime })),
+    };
   },
 
   async reportDelay(tripId, userId, rawInput) {
@@ -741,6 +770,7 @@ export const itineraryService = {
         dayId: parsed.dayId,
         fromActivityId: parsed.fromActivityId || null,
         delayMinutes: parsed.delayMinutes,
+        trip,
       });
     });
 

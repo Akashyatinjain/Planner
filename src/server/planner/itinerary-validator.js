@@ -1,3 +1,4 @@
+import { isJourneyBlock } from "@/lib/trip-timing";
 import { evaluateOpeningHoursForDate, parseTimeToMinutes } from "./time-scheduler";
 import { matchesPlaceName } from "./candidate-selector";
 
@@ -25,6 +26,7 @@ export function validateGeneratedItinerary({
       (a, b) => (a.startMinute ?? parseTimeToMinutes(a.startTime) ?? 0) - (b.startMinute ?? parseTimeToMinutes(b.startTime) ?? 0)
     );
 
+    const window = day.window || trip.aiMetadata?.timingWindows?.[day.dayNumber];
     let dailyTransitMin = 0;
 
     for (let i = 0; i < acts.length; i++) {
@@ -50,13 +52,23 @@ export function validateGeneratedItinerary({
         }
       }
 
-      if (startMin != null && endMin != null && endMin <= startMin) {
+      if (startMin == null || endMin == null || startMin < 0 || endMin > 1440 || endMin <= startMin) {
         violations.push({
           code: "INVALID_DURATION",
           severity: "HARD",
           dayNumber: day.dayNumber,
           activityTitle: act.title,
-          message: `Day ${day.dayNumber}: "${act.title}" ends before or when it starts.`,
+          message: `Day ${day.dayNumber}: "${act.title}" has an invalid time range.`,
+        });
+      }
+      if (window && !isJourneyBlock(act) &&
+        (startMin < window.startMinute || endMin > window.endMinute)) {
+        violations.push({
+          code: "OUTSIDE_TRAVEL_WINDOW",
+          severity: "HARD",
+          dayNumber: day.dayNumber,
+          activityTitle: act.title,
+          message: `Day ${day.dayNumber}: "${act.title}" conflicts with your travel window. Move or unlock it before generating.`,
         });
       }
 
@@ -72,6 +84,7 @@ export function validateGeneratedItinerary({
             severity: "HARD",
             dayNumber: day.dayNumber,
             activityTitle: act.title,
+            previousActivityTitle: prev.title,
             message: `Day ${day.dayNumber}: "${act.title}" (${act.startTime}) overlaps "${prev.title}" (ends ${prev.endTime}).`,
           });
         } else if (prevEnd != null && startMin != null && startMin - prevEnd < gapMin) {
@@ -80,6 +93,7 @@ export function validateGeneratedItinerary({
             severity: "HARD",
             dayNumber: day.dayNumber,
             activityTitle: act.title,
+            previousActivityTitle: prev.title,
             message: `Day ${day.dayNumber}: Travel leg to "${act.title}" requires ${gapMin} min but gap is ${startMin - prevEnd} min.`,
           });
         }
@@ -108,20 +122,17 @@ export function validateGeneratedItinerary({
           activityTitle: act.title,
           message: `Day ${day.dayNumber}: "${act.title}" is scheduled on a closed day (${ohCheck.warning}).`,
         });
-      } else if (
-        ohCheck.status === "VERIFIED" &&
-        ohCheck.openMinute != null &&
-        ohCheck.closeMinute != null &&
-        startMin != null &&
-        endMin != null &&
-        !["FOOD", "ACCOMMODATION", "TRANSPORTATION", "RELAXATION"].includes(act.activityType) &&
-        (startMin + 10 < ohCheck.openMinute || endMin - 10 > ohCheck.closeMinute)
-      ) {
-        warnings.push(
-          `Day ${day.dayNumber} (${act.title}): Visit extends outside standard posted opening hours (${act.openingHours}).`
-        );
+      } else if (ohCheck.windows && startMin != null && endMin != null &&
+        !ohCheck.windows.some(([open, close]) => startMin >= open && endMin <= close)) {
+        violations.push({
+          code: "OUTSIDE_OPENING_HOURS",
+          severity: "HARD",
+          dayNumber: day.dayNumber,
+          activityTitle: act.title,
+          message: `Day ${day.dayNumber}: "${act.title}" is outside its listed opening hours.`,
+        });
       } else if (ohCheck.status === "UNVERIFIED" && act.activityType !== "FOOD" && act.activityType !== "ACCOMMODATION") {
-        if (act.candidateId || act.placeId || act.placeReferenceId || act.latitude != null) {
+        if (!isJourneyBlock(act) && (act.candidateId || act.placeId || act.placeReferenceId || act.latitude != null)) {
           warnings.push(`Day ${day.dayNumber} (${act.title}): Verify opening hours directly before visiting.`);
         }
       }

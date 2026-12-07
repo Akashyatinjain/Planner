@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CURRENCIES } from "@/lib/constants";
 import { optionalSafeExternalUrlSchema } from "@/server/security/url-validator";
+import { getTripTimingError } from "@/lib/trip-timing";
 
 export const calendarDateSchema = z.string().trim().refine((value) => {
   if (!/^\d{4}-\d{2}-\d{2}(?:T|$)/.test(value) || !Number.isFinite(Date.parse(value))) return false;
@@ -11,6 +12,8 @@ export const calendarDateSchema = z.string().trim().refine((value) => {
 const latitude = z.number().min(-90).max(90).nullable().optional();
 const longitude = z.number().min(-180).max(180).nullable().optional();
 export const clockTime = z.union([z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Enter a valid time."), z.literal("")])
+  .transform((value) => value || null).nullable().optional();
+export const optionalCalendarDate = z.union([calendarDateSchema, z.literal("")])
   .transform((value) => value || null).nullable().optional();
 export const MAX_BUDGET_MAJOR = 9_999_999_999.99;
 const positiveBudget = z.coerce.number().finite().positive("Budget must be greater than 0").max(MAX_BUDGET_MAJOR);
@@ -109,9 +112,10 @@ const tripFields = z.object({
   endDate: calendarDateSchema,
   flexibleDates: z.boolean().optional().default(false),
   originDepartureTime: clockTime,
+  arrivalDate: optionalCalendarDate,
   arrivalTime: clockTime,
   departureTime: clockTime,
-  requiredReturnDate: z.union([calendarDateSchema, z.literal("")]).transform((v) => v || null).nullable().optional(),
+  requiredReturnDate: optionalCalendarDate,
   requiredReturnTime: clockTime,
 
   travellerType: z
@@ -157,22 +161,10 @@ export const tripCreateSchema = tripFields
     ({ startDate, endDate }) => endDate >= startDate,
     { message: "Return date cannot be earlier than departure date.", path: ["endDate"] }
   )
-  .refine(
-    ({ startDate, endDate, arrivalTime, departureTime }) =>
-      !(startDate === endDate && arrivalTime && departureTime && departureTime <= arrivalTime),
-    {
-      message: "Leaving time must be later than arrival time on a single-day trip.",
-      path: ["departureTime"],
-    }
-  )
-  .refine(
-    ({ startDate, requiredReturnDate }) =>
-      !requiredReturnDate || requiredReturnDate >= startDate,
-    {
-      message: "Final return deadline date cannot be earlier than departure date.",
-      path: ["requiredReturnDate"],
-    }
-  );
+  .superRefine((trip, ctx) => {
+    const issue = getTripTimingError(trip);
+    if (issue) ctx.addIssue({ code: "custom", path: [issue.field], message: issue.message });
+  });
 
 export const tripUpdateSchema = tripFields.partial().extend({
   summary: z.string().max(1500).nullable().optional(),

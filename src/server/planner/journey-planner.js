@@ -1,6 +1,7 @@
+import { BadRequestError } from "@/lib/errors";
 import { haversineDistanceKm } from "@/lib/recommendations";
 import { convertInrToTripMinor } from "./budget-calculator";
-import { formatMinutesToTime, parseTimeToMinutes } from "./time-scheduler";
+import { formatMinutesToTime, parseTimeToMinutes, resolveDayLocalDate } from "./time-scheduler";
 
 const INTERCITY_MODE_PRIORITY = [
   "FLIGHT",
@@ -15,7 +16,8 @@ const INTERCITY_MODE_PRIORITY = [
 
 function toIsoDateStr(val) {
   if (!val) return null;
-  if (val instanceof Date) return Number.isNaN(val.getTime()) ? null : val.toISOString().slice(0, 10);
+  if (val instanceof Date)
+    return Number.isNaN(val.getTime()) ? null : val.toISOString().slice(0, 10);
   const str = String(val).trim();
   if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
   const parsed = new Date(str);
@@ -32,19 +34,37 @@ function diffCalendarDays(fromDate, toDate) {
   return Math.round((b.getTime() - a.getTime()) / 86_400_000);
 }
 
-function originTypeLabel(type) {
-  switch (String(type || "HOME").toUpperCase()) {
-    case "COLLEGE":
-      return "College / Campus";
-    case "OFFICE":
-      return "Office";
-    case "STATION":
-      return "Railway / Bus Station";
-    case "AIRPORT":
-      return "Airport";
-    default:
-      return "Home / Starting Point";
+function localDateTimeParts(date, timezone) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(date)
+      .map(({ type, value }) => [type, value])
+  );
+  return {
+    date: [parts.year, parts.month, parts.day].join("-"),
+    minute: Number(parts.hour) * 60 + Number(parts.minute),
+  };
+}
+
+function resolveLocalInstant(date, time, timezone) {
+  const requested = new Date(date + "T" + time + ":00Z");
+  let candidate = requested;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const local = localDateTimeParts(candidate, timezone);
+    const difference =
+      diffCalendarDays(local.date, date) * 1440 + parseTimeToMinutes(time) - local.minute;
+    if (difference === 0) return candidate;
+    candidate = new Date(candidate.getTime() + difference * 60_000);
   }
+  return null;
 }
 
 export function pickPrimaryIntercityMode(transportModes = [], estimatedDistanceKm = 350) {
@@ -60,7 +80,7 @@ export function pickPrimaryIntercityMode(transportModes = [], estimatedDistanceK
 }
 
 function fallbackDurationMinutes(mode, km) {
-  const safeKm = Math.max(20, Number(km) || 320);
+  const safeKm = Math.max(1, km);
   if (mode === "FLIGHT") return Math.round(90 + (safeKm / 720) * 60);
   if (mode === "TRAIN") return Math.round(60 + (safeKm / 62) * 60);
   if (mode === "BUS") return Math.round(60 + (safeKm / 46) * 60);
@@ -90,7 +110,11 @@ export function assignMultiCityDayPlans({
   daysCount,
 }) {
   const primaryStop = {
-    name: trip.destinationCity || String(trip.destinationName || "").split(",")[0].trim(),
+    name:
+      trip.destinationCity ||
+      String(trip.destinationName || "")
+        .split(",")[0]
+        .trim(),
     fullName: trip.destinationName,
     latitude: resolvedDestination?.resolvedLat ?? trip.destinationLat ?? null,
     longitude: resolvedDestination?.resolvedLng ?? trip.destinationLng ?? null,
@@ -171,14 +195,16 @@ export function buildDoorToDoorJourneyPlan({
   staysData,
   reservations = [],
   daysCount,
+  dayPlans = [],
 }) {
   const originName = trip.originName || "Starting Location";
-  const originLabel = `${originName} (${originTypeLabel(trip.originLocationType)})`;
   const returnName = trip.returnLocationName?.trim() || originName;
   const destCity =
     resolvedDestination?.resolvedCity ||
     trip.destinationCity ||
-    String(trip.destinationName || "").split(",")[0].trim();
+    String(trip.destinationName || "")
+      .split(",")[0]
+      .trim();
 
   const straightKm = haversineDistanceKm(
     trip.originLat,
@@ -186,391 +212,493 @@ export function buildDoorToDoorJourneyPlan({
     resolvedDestination?.resolvedLat ?? trip.destinationLat,
     resolvedDestination?.resolvedLng ?? trip.destinationLng
   );
-  const estDistanceKm =
-    transportData?.estimatedDistanceKm ??
-    (straightKm != null ? Math.round(straightKm * 1.25) : 320);
-  const localOnly =
-    originName.split(",")[0].trim().toLowerCase() === destCity.toLowerCase() ||
-    (straightKm != null && straightKm < 25);
-
-  const primaryMode = pickPrimaryIntercityMode(trip.transportModes, estDistanceKm);
-  const matchedOption =
-    transportData?.options?.find((o) => o.mode === primaryMode) ||
-    transportData?.options?.find((o) => ["TRAIN", "BUS", "FLIGHT", "CAR"].includes(o.mode)) ||
-    null;
-
+  const estDistanceKm = transportData?.usesFallbackDistance
+    ? straightKm == null
+      ? null
+      : Math.ceil(straightKm * 1.25)
+    : (transportData?.estimatedDistanceKm ??
+      (straightKm == null ? null : Math.ceil(straightKm * 1.25)));
+  const sameCity = originName.split(",")[0].trim().toLowerCase() === destCity.toLowerCase();
+  const localOnly = sameCity || (straightKm != null && straightKm < 25);
+  const primaryMode = localOnly
+    ? "CAR"
+    : pickPrimaryIntercityMode(trip.transportModes, estDistanceKm ?? undefined);
+  const matchedOption = transportData?.options?.find((option) => option.mode === primaryMode);
   const isFlight = primaryMode === "FLIGHT";
-  const isTrain = primaryMode === "TRAIN";
-  const isBus = primaryMode === "BUS";
-
-  const hubCheckInBufferMin = localOnly ? 10 : isFlight ? 120 : isTrain ? 40 : isBus ? 30 : 15;
-  const localHubTransferMin = localOnly ? 20 : isFlight ? 50 : 35;
-  const contingencyMin = localOnly ? 10 : isFlight ? 30 : 20;
-  const transitDurationMin = localOnly
+  const hubCheckIn =
+    localOnly || primaryMode === "CAR" ? 0 : isFlight ? 120 : primaryMode === "TRAIN" ? 40 : 30;
+  const hubTransfer = localOnly ? 20 : primaryMode === "CAR" ? 0 : isFlight ? 45 : 30;
+  const contingency = isFlight ? 30 : 20;
+  const duration = localOnly
     ? 25
-    : matchedOption?.estimatedDurationHours
-      ? Math.round(matchedOption.estimatedDurationHours * 60)
-      : fallbackDurationMinutes(primaryMode, estDistanceKm);
+    : estDistanceKm == null
+      ? null
+      : matchedOption?.estimatedDurationHours > 0
+        ? Math.ceil(matchedOption.estimatedDurationHours * 60)
+        : fallbackDurationMinutes(primaryMode, estDistanceKm);
 
-  const travellers = Math.max(1, (trip.adultsCount || 1) + (trip.childrenCount || 0));
-  const currency = trip.currency || "INR";
-  const defaultFareInr = localOnly
-    ? 0
-    : matchedOption
-      ? matchedOption.isPerPerson === false
-        ? matchedOption.estimatedFarePerGroupInr
-        : matchedOption.estimatedFarePerPersonInr * travellers
-      : { FLIGHT: 4500, TRAIN: 1100, BUS: 1200, CAR: 3800 }[primaryMode] *
-        (primaryMode === "CAR" ? 1 : travellers);
-  const estFareMinor = convertInrToTripMinor(defaultFareInr || 0, currency);
-
-  // Stay anchor: honor user's pre-booked ACCOMMODATION reservation if present
-  const stayReservation = reservations.find((r) => r.entityType === "ACCOMMODATION");
-  const chosenStayOpt =
-    staysData?.results?.find((r) => r.tier === trip.travelStyle) ||
-    staysData?.results?.[0] ||
-    null;
-  const baseStay =
-    daysCount > 1 && trip.includesAccommodation !== false
-      ? {
-          name: stayReservation?.title || chosenStayOpt?.name || `${destCity} Base Accommodation`,
-          address: stayReservation?.detailsJson?.address || `${destCity}, ${resolvedDestination?.resolvedCountry || ""}`.trim().replace(/,$/, ""),
-          latitude: resolvedDestination?.resolvedLat ?? trip.destinationLat ?? null,
-          longitude: resolvedDestination?.resolvedLng ?? trip.destinationLng ?? null,
-          checkInTime: stayReservation?.detailsJson?.time || "14:00",
-          checkOutTime: "11:00",
-          breakfastIncluded: trip.travelStyle !== "BUDGET",
-          luggageStorage: true,
-          nightlyRate: chosenStayOpt?.estimatedNightlyRate || 0,
-          totalCost: chosenStayOpt?.estimatedTotalCost || 0,
-          bookingUrl: stayReservation?.referenceUrl || chosenStayOpt?.bookingUrl || null,
-          provider: stayReservation?.provider || staysData?.sourceProvider || "curated-budget-estimator",
-          isConfirmed: Boolean(stayReservation),
-          confirmationCode: stayReservation?.confirmationCode || null,
-          disclaimer: staysData?.disclaimer || "Estimate only — confirm live room availability before booking.",
-        }
-      : null;
-
+  const startDate = trip.localStartDate || toIsoDateStr(trip.startDate);
+  const endDate = trip.localEndDate || toIsoDateStr(trip.endDate);
+  const dayMinutes = 1440;
+  const lastDayStart = (daysCount - 1) * dayMinutes;
+  const dayOf = (minute) => Math.floor(minute / dayMinutes) + 1;
+  const clock = (minute) => formatMinutesToTime(((minute % dayMinutes) + dayMinutes) % dayMinutes);
+  const dateAt = (minute) => resolveDayLocalDate(startDate, dayOf(minute));
+  const stamp = (minute) => `${dateAt(minute)} ${clock(minute)}`;
+  const wake = parseTimeToMinutes(trip.preferredWakeTime) ?? 510;
+  const preferredEnd =
+    parseTimeToMinutes(trip.preferredEndTime) ?? (trip.pace === "RELAXED" ? 1230 : 1290);
+  const startClock = parseTimeToMinutes(trip.originDepartureTime);
+  const arrivalClock = parseTimeToMinutes(trip.arrivalTime);
+  const departureClock = parseTimeToMinutes(trip.departureTime);
+  const deadlineClock =
+    trip.isRoundTrip === false ? null : parseTimeToMinutes(trip.requiredReturnTime);
+  const tripZone = trip.timezone || resolvedDestination?.timezone || "Asia/Kolkata";
   const timingWarnings = [];
   const assumptions = [];
   const dayLogistics = new Map();
-  const addLogistics = (dayNum, block) => {
-    if (!dayLogistics.has(dayNum)) dayLogistics.set(dayNum, []);
-    dayLogistics.get(dayNum).push(block);
+  const windows = new Map();
+  const destination = {
+    name: trip.destinationName || destCity,
+    latitude: resolvedDestination?.resolvedLat ?? trip.destinationLat ?? null,
+    longitude: resolvedDestination?.resolvedLng ?? trip.destinationLng ?? null,
   };
-
-  // 1. OUTBOUND CALCULATION
-  const explicitOriginDepMin = parseTimeToMinutes(trip.originDepartureTime);
-  const explicitArrivalMin = parseTimeToMinutes(trip.arrivalTime);
-  const wakeMin = parseTimeToMinutes(trip.preferredWakeTime) ?? 8 * 60 + 30;
-  const preferredEndMin =
-    parseTimeToMinutes(trip.preferredEndTime) ?? (trip.pace === "RELAXED" ? 20 * 60 + 30 : 21 * 60 + 30);
-
-  let computedArrivalMin = explicitArrivalMin;
-  let effectiveOriginDepMin = explicitOriginDepMin;
-  let outboundOvernight = false;
-
-  if (computedArrivalMin == null && effectiveOriginDepMin != null) {
-    const rawArrive =
-      effectiveOriginDepMin + localHubTransferMin + hubCheckInBufferMin + transitDurationMin;
-    if (rawArrive >= 1440) {
-      outboundOvernight = true;
-      computedArrivalMin = rawArrive % 1440;
-      assumptions.push(
-        `Departing ${originName} at ${trip.originDepartureTime} via ${primaryMode.toLowerCase()} (~${Math.round(transitDurationMin / 60 * 10) / 10}h) reaches ${destCity} the next morning around ${formatMinutesToTime(computedArrivalMin)}.`
+  const confirmedOut = trip.transportSegments?.find(
+    (leg) => leg.legType === "OUTBOUND" && leg.isConfirmed
+  );
+  const confirmedBack =
+    trip.isRoundTrip === false
+      ? null
+      : trip.transportSegments?.find((leg) => leg.legType === "RETURN" && leg.isConfirmed);
+  const toTripMinute = (value) => {
+    if (!value || !startDate) return null;
+    const parts = localDateTimeParts(new Date(value), tripZone);
+    return diffCalendarDays(startDate, parts.date) * dayMinutes + parts.minute;
+  };
+  const toInstant = (minute) => {
+    if (minute == null || !startDate) return null;
+    const instant = resolveLocalInstant(dateAt(minute), clock(minute), tripZone);
+    if (!instant)
+      throw new BadRequestError(
+        "A travel time falls during a clock change in the destination time zone. Choose a valid local time."
       );
-    } else {
-      computedArrivalMin = rawArrive;
-    }
-  } else if (computedArrivalMin != null && effectiveOriginDepMin == null && !localOnly) {
-    const derivedDep =
-      computedArrivalMin - (localHubTransferMin + hubCheckInBufferMin + transitDurationMin);
-    if (derivedDep < 0) {
-      outboundOvernight = true;
-      effectiveOriginDepMin = ((derivedDep % 1440) + 1440) % 1440;
-      assumptions.push(
-        `Estimated overnight departure from ${originName} the evening prior (~${formatMinutesToTime(effectiveOriginDepMin)}) to reach ${destCity} by ${trip.arrivalTime}.`
-      );
-    } else {
-      effectiveOriginDepMin = derivedDep;
-    }
+    return instant;
+  };
+  const shiftByElapsed = (minute, duration) => {
+    const instant = toInstant(minute);
+    return instant
+      ? toTripMinute(new Date(instant.getTime() + duration * 60_000))
+      : minute + duration;
+  };
+  const arrivingAfter = (confirmedOut?.mode || primaryMode) === "FLIGHT" ? 90 : localOnly ? 30 : 45;
+
+  const enteredArrivalDay = diffCalendarDays(startDate, trip.arrivalDate);
+  let arrival =
+    arrivalClock == null
+      ? toTripMinute(confirmedOut?.arriveAtUtc)
+      : enteredArrivalDay * dayMinutes + arrivalClock;
+  let outboundStart = startClock ?? toTripMinute(confirmedOut?.departAtUtc);
+  if (arrival == null && outboundStart != null && duration != null) {
+    arrival = shiftByElapsed(
+      outboundStart,
+      (startClock == null ? 0 : hubCheckIn + hubTransfer) + duration
+    );
   }
-
-  const outboundHubTransferDest = localOnly ? 15 : isFlight ? 45 : 30;
-  const freshenUpMin = daysCount > 1 && baseStay ? 30 : 15;
-  const day1AvailableStartMin =
-    computedArrivalMin != null
-      ? Math.min(22 * 60, computedArrivalMin + outboundHubTransferDest + freshenUpMin)
-      : wakeMin;
-
-  const hasExplicitOutboundTiming = Boolean(
-    trip.originDepartureTime ||
-      trip.arrivalTime ||
-      reservations.some((r) => r.entityType === "TRANSPORT")
-  );
-  const hasExplicitReturnTiming = Boolean(
-    trip.departureTime ||
-      trip.requiredReturnTime ||
-      reservations.some((r) => r.entityType === "TRANSPORT")
-  );
-
-  if (!localOnly && hasExplicitOutboundTiming) {
-    const depTimeStr =
-      effectiveOriginDepMin != null ? formatMinutesToTime(effectiveOriginDepMin) : "06:30";
-    const arrTimeStr =
-      computedArrivalMin != null ? formatMinutesToTime(computedArrivalMin) : "11:00";
-
-    if (effectiveOriginDepMin != null && !outboundOvernight && effectiveOriginDepMin + 20 < (computedArrivalMin ?? 1440)) {
-      addLogistics(1, {
-        candidateId: "anchor:origin-departure",
-        title: `Depart ${originName} for ${isFlight ? "Airport" : isTrain ? "Station" : "Transit Hub"}`,
-        description: `Leave ${originLabel} with ${hubCheckInBufferMin} min check-in/boarding buffer ahead of your ${primaryMode.toLowerCase()} departure.`,
-        activityType: "TRANSPORTATION",
-        anchorType: "ORIGIN_DEPARTURE",
-        priority: "MUST_VISIT",
-        locationName: originName,
-        address: originName,
-        latitude: trip.originLat ?? null,
-        longitude: trip.originLng ?? null,
-        startMinute: Math.max(0, effectiveOriginDepMin),
-        endMinute: Math.max(15, effectiveOriginDepMin + localHubTransferMin),
-        estimatedCost: 0,
-        costBasis: "Local origin-to-hub transfer allowance.",
-        transportationMode: primaryMode,
-        verificationStatus: "ESTIMATED",
-        isLocked: true,
-        isIndoor: true,
-      });
+  if (arrival == null && trip.arrivalDate) {
+    if (outboundStart != null) {
+      throw new BadRequestError("Enter your destination arrival time to plan around this journey.");
     }
-
-    const transitStart =
-      outboundOvernight || effectiveOriginDepMin == null
-        ? Math.max(0, (computedArrivalMin ?? 660) - Math.min(transitDurationMin, 180))
-        : Math.min(1380, effectiveOriginDepMin + localHubTransferMin + Math.min(hubCheckInBufferMin, 45));
-    const transitEnd =
-      computedArrivalMin != null && computedArrivalMin > transitStart
-        ? computedArrivalMin
-        : Math.min(1430, transitStart + Math.min(transitDurationMin, 180));
-
-    if (transitEnd > transitStart + 10) {
-      addLogistics(1, {
-        candidateId: "anchor:outbound-transit",
-        title: `${primaryMode} Journey: ${originName.split(",")[0]} → ${destCity}`,
-        description: `${outboundOvernight ? "Overnight " : ""}${primaryMode.toLowerCase()} leg (~${estDistanceKm} km, estimated ~${Math.round((transitDurationMin / 60) * 10) / 10}h). Planning estimate — verify live schedule & seat availability before booking.`,
-        activityType: "TRANSPORTATION",
-        anchorType: "OUTBOUND_TRANSIT",
-        priority: "MUST_VISIT",
-        locationName: `${destCity} Arrival Hub`,
-        address: `${destCity}, ${resolvedDestination?.resolvedCountry || ""}`.trim().replace(/,$/, ""),
-        latitude: resolvedDestination?.resolvedLat ?? null,
-        longitude: resolvedDestination?.resolvedLng ?? null,
-        startMinute: transitStart,
-        endMinute: transitEnd,
-        estimatedCost: 0,
-        costBasis: "Booked/estimated under outbound intercity transport summary.",
-        transportationMode: primaryMode,
-        bookingRequired: ["FLIGHT", "TRAIN", "BUS"].includes(primaryMode),
-        verificationStatus: "ESTIMATED",
-        isLocked: true,
-        isIndoor: true,
-      });
-    }
-
-    if (computedArrivalMin != null && computedArrivalMin >= 18 * 60) {
-      timingWarnings.push(
-        `Day 1 arrival around ${arrTimeStr} leaves limited sightseeing daylight; focusing Day 1 on check-in and relaxed evening dinner.`
-      );
-    }
+    arrival = enteredArrivalDay * dayMinutes + wake;
     assumptions.push(
-      `Outbound window: leave ${originName.split(",")[0]} ~${depTimeStr}, reach ${destCity} ~${arrTimeStr}, begin exploration ~${formatMinutesToTime(day1AvailableStartMin)}.`
+      `Arrival time is flexible. Day plans start on ${trip.arrivalDate} at your usual morning start.`
+    );
+  }
+  if (arrival == null && outboundStart != null) {
+    throw new BadRequestError(
+      "Enter your arrival date and time so the planner can work around your outbound journey."
+    );
+  }
+  if (arrival == null) {
+    assumptions.push(
+      "Arrival time is flexible. Day 1 starts at your usual morning start. Add an arrival time when your transport is known."
+    );
+  } else if (dayOf(arrival) < 1 || dayOf(arrival) > daysCount) {
+    throw new BadRequestError(
+      "Your destination arrival falls outside the trip dates. Update the arrival time or extend the trip."
+    );
+  }
+  if (arrival != null && trip.arrivalDate && dayOf(arrival) !== enteredArrivalDay + 1) {
+    throw new BadRequestError(
+      "The estimated arrival falls on a different date. Enter the time shown on your booking or change the arrival date."
+    );
+  }
+  if (
+    outboundStart == null &&
+    arrival != null &&
+    (arrivalClock != null || confirmedOut) &&
+    duration != null
+  ) {
+    outboundStart = shiftByElapsed(arrival, -duration - hubTransfer - hubCheckIn);
+  }
+  if (outboundStart != null && arrival != null && outboundStart > arrival) {
+    throw new BadRequestError(
+      "Your arrival precedes your outbound departure. Check the dates and times."
     );
   }
 
-  // 2. REVERSE RETURN DEADLINE CALCULATION
-  const explicitDepartureMin = parseTimeToMinutes(trip.departureTime);
-  const explicitReturnDeadlineMin = parseTimeToMinutes(trip.requiredReturnTime);
-  const localEndDate = trip.localEndDate || toIsoDateStr(trip.endDate);
-  const localReqDate = toIsoDateStr(trip.requiredReturnDate) || localEndDate;
+  const arrivalDayNumber = arrival == null ? 1 : dayOf(arrival);
+  const ready =
+    arrival == null || (arrivalClock == null && outboundStart == null && !confirmedOut)
+      ? (arrival ?? wake)
+      : shiftByElapsed(arrival, arrivingAfter);
+  const deadline =
+    deadlineClock == null
+      ? null
+      : diffCalendarDays(startDate, toIsoDateStr(trip.requiredReturnDate) || endDate) * dayMinutes +
+        deadlineClock;
+  const confirmedDeparture = toTripMinute(confirmedBack?.departAtUtc);
+  const confirmedArrival = toTripMinute(confirmedBack?.arriveAtUtc);
+  const fixedDeparture =
+    departureClock == null ? confirmedDeparture : lastDayStart + departureClock;
+  const returnPoint = {
+    name: returnName,
+    latitude: trip.returnLat ?? (trip.returnLocationName ? null : trip.originLat),
+    longitude: trip.returnLng ?? (trip.returnLocationName ? null : trip.originLng),
+  };
+  function returnFrom(dayNumber) {
+    return (
+      dayPlans.find((day) => day.dayNumber === dayNumber) || {
+        fullName: destination.name,
+        ...destination,
+      }
+    );
+  }
+  function returnDuration(place) {
+    if (trip.isRoundTrip === false) return null;
+    if (
+      place.fullName === destination.name &&
+      (!trip.returnLocationName || trip.returnLocationName === originName)
+    )
+      return duration;
+    const km = haversineDistanceKm(
+      place.latitude,
+      place.longitude,
+      returnPoint.latitude,
+      returnPoint.longitude
+    );
+    if (
+      km == null &&
+      trip.returnLocationName &&
+      /,\s*[^,]+$/.test(trip.returnLocationName) &&
+      trip.returnLocationName.split(",").at(-1).trim().toLowerCase() ===
+        originName.split(",")[0].trim().toLowerCase()
+    ) {
+      return duration == null ? null : duration + 20;
+    }
+    return km == null ? null : fallbackDurationMinutes(primaryMode, km * 1.25);
+  }
 
-  let returnDepartDayNumber = daysCount;
-  let lastDaySightseeingCutoffMin = preferredEndMin;
-  let returnLeavingHubMin = explicitDepartureMin;
-  let returnArrivalClockMin = explicitReturnDeadlineMin;
-  let returnArrivesNextDay = false;
-
-  if (explicitReturnDeadlineMin != null && trip.isRoundTrip !== false) {
-    const extraReturnDays = Math.max(0, diffCalendarDays(localEndDate, localReqDate));
-    const deadlineAbsMin = (daysCount - 1 + extraReturnDays) * 1440 + explicitReturnDeadlineMin;
-    const totalBackMinutes =
-      localHubTransferMin + contingencyMin + transitDurationMin;
-    const hubDepartureAbsMin = deadlineAbsMin - totalBackMinutes;
-
-    if (hubDepartureAbsMin < 0) {
-      timingWarnings.push(
-        `Required return arrival (${localReqDate} ${trip.requiredReturnTime}) does not leave enough transit time from ${destCity} (~${Math.round(transitDurationMin / 60)}h needed). Consider extending trip dates or switching to a faster mode.`
+  let leaving = fixedDeparture;
+  let returnCity = returnFrom(leaving == null ? daysCount : dayOf(leaving));
+  let returnTripDuration = returnDuration(returnCity);
+  if (deadline != null && leaving == null) {
+    for (let day = daysCount; day >= arrivalDayNumber; day--) {
+      const place = returnFrom(day);
+      const minutes = returnDuration(place);
+      if (minutes == null) continue;
+      const latest = Math.min(
+        day * dayMinutes - 1,
+        shiftByElapsed(deadline, -minutes - hubTransfer - contingency)
       );
-      lastDaySightseeingCutoffMin = Math.min(preferredEndMin, 12 * 60);
-    } else {
-      const targetDayIdx = Math.floor(hubDepartureAbsMin / 1440); // 0-indexed
-      const hubDepClock = hubDepartureAbsMin - targetDayIdx * 1440;
-      const computedDayNum = Math.min(daysCount, Math.max(1, targetDayIdx + 1));
+      if (latest >= (day - 1) * dayMinutes && latest > (arrival ?? 0)) {
+        leaving = latest;
+        returnCity = place;
+        returnTripDuration = minutes;
+        break;
+      }
+    }
+    if (leaving == null) {
+      throw new BadRequestError(
+        "The planner could not fit a return journey before your deadline. Check the return location, change the deadline, or enter a booked departure time."
+      );
+    }
+  }
+  if (
+    leaving != null &&
+    (dayOf(leaving) < 1 || dayOf(leaving) > daysCount || (arrival != null && leaving <= arrival))
+  ) {
+    throw new BadRequestError(
+      "Your destination departure must fall within the trip and after your arrival."
+    );
+  }
+  const returnDepartDayNumber = leaving == null ? daysCount : dayOf(leaving);
+  const departureBuffer =
+    leaving == null
+      ? null
+      : (confirmedBack?.checkInLeadMin ??
+        (localOnly ? 30 : primaryMode === "CAR" ? 30 : hubCheckIn + hubTransfer + 15));
+  const leaveForDeparture = leaving == null ? null : shiftByElapsed(leaving, -departureBuffer);
+  const returnArrival =
+    confirmedArrival != null
+      ? shiftByElapsed(confirmedArrival, hubTransfer)
+      : leaving != null && returnTripDuration != null
+        ? shiftByElapsed(leaving, returnTripDuration + hubTransfer)
+        : null;
+  if (leaveForDeparture != null && arrival != null && leaveForDeparture < ready) {
+    throw new BadRequestError(
+      "Your arrival and departure buffers overlap. Check the entered travel times."
+    );
+  }
+  if (
+    deadline != null &&
+    (leaving >= deadline ||
+      (returnArrival != null && shiftByElapsed(returnArrival, contingency) > deadline))
+  ) {
+    throw new BadRequestError(
+      "Your departure and return deadline do not leave enough time for the return journey and its buffer. Check the booked times or update the deadline."
+    );
+  }
+  if (deadline != null && returnArrival == null) {
+    timingWarnings.push(
+      "The return arrival is unknown. Check your booked arrival and onward transfer against your return deadline."
+    );
+  }
+  if (arrival != null && (arrivalClock != null || outboundStart != null || confirmedOut)) {
+    const arrivalBasis =
+      arrivalClock != null ? "Entered" : confirmedOut?.arriveAtUtc ? "Booked" : "Estimated";
+    assumptions.push(
+      `${arrivalBasis} arrival ${stamp(arrival)}. Allow ${arrivingAfter} min before your first visit.`
+    );
+  }
+  if (leaving != null && departureClock == null && !confirmedBack) {
+    assumptions.push(
+      `Solved backwards from your ${stamp(deadline)} deadline. Estimated latest departure is ${stamp(leaving)}, including a ${contingency} min return buffer.`
+    );
+  }
+  if (leaving == null) {
+    assumptions.push(
+      "Departure time is flexible. Add your booked departure to reserve time for the final transfer."
+    );
+  }
+  if (leaving != null && !confirmedBack && returnArrival != null) {
+    assumptions.push(
+      `Estimated return arrival ${stamp(returnArrival)}. Check schedules and availability before booking.`
+    );
+  }
 
-      returnDepartDayNumber = computedDayNum;
-      returnArrivesNextDay = Math.floor(deadlineAbsMin / 1440) > targetDayIdx;
+  function addBlock(
+    key,
+    from,
+    to,
+    title,
+    description,
+    anchorType,
+    locationName,
+    mode = primaryMode
+  ) {
+    if (from == null || to == null) return;
+    for (let day = Math.max(1, dayOf(from)); day <= Math.min(daysCount, dayOf(to - 1)); day++) {
+      const base = (day - 1) * dayMinutes;
+      const startMinute = Math.max(0, from - base);
+      const endMinute = Math.min(dayMinutes, to - base);
+      if (endMinute <= startMinute) continue;
+      const blocks = dayLogistics.get(day) || [];
+      blocks.push({
+        candidateId: `anchor:${key}:${day}`,
+        title,
+        description,
+        activityType: "TRANSPORTATION",
+        anchorType,
+        priority: "MUST_VISIT",
+        locationName,
+        startMinute,
+        endMinute,
+        estimatedCost: 0,
+        costBasis: "See the transport budget for available estimates.",
+        transportationMode: mode,
+        verificationStatus: "ESTIMATED",
+        isLocked: true,
+      });
+      dayLogistics.set(day, blocks);
+    }
+  }
 
-      const rawCutoff = hubDepClock - hubCheckInBufferMin - outboundHubTransferDest;
-      if (rawCutoff < wakeMin + 60 && computedDayNum > 1) {
-        // Depart night before if same-morning cutoff leaves zero daytime
-        returnDepartDayNumber = computedDayNum - 1;
-        returnLeavingHubMin = Math.max(19 * 60, 22 * 60);
-        lastDaySightseeingCutoffMin = Math.min(preferredEndMin, returnLeavingHubMin - hubCheckInBufferMin - outboundHubTransferDest);
-        returnArrivesNextDay = true;
-      } else {
-        returnLeavingHubMin = hubDepClock;
-        const effectiveLeave =
-          computedDayNum === daysCount && explicitDepartureMin != null
-            ? Math.min(explicitDepartureMin, hubDepClock)
-            : hubDepClock;
-        returnLeavingHubMin = effectiveLeave;
-        lastDaySightseeingCutoffMin = Math.max(
-          wakeMin + 45,
-          Math.min(preferredEndMin, effectiveLeave - hubCheckInBufferMin - outboundHubTransferDest)
+  if (arrival != null) {
+    addBlock(
+      "outbound",
+      outboundStart ?? arrival,
+      arrival,
+      `Travel to ${destCity}`,
+      "Reserved travel window. Check your booking for the service and boarding point.",
+      "OUTBOUND_TRANSIT",
+      destCity
+    );
+    addBlock(
+      "arrival",
+      arrival,
+      ready,
+      `Arrive in ${destCity}`,
+      `Allow ${arrivingAfter} minutes for arrival and onward transfer.`,
+      "ARRIVAL_TRANSFER",
+      destCity
+    );
+  }
+  if (leaving != null) {
+    addBlock(
+      "departure",
+      leaveForDeparture,
+      leaving,
+      `Prepare to leave ${returnCity.cityName || destCity}`,
+      `Allow ${departureBuffer} minutes for your transfer and boarding before ${clock(leaving)}.`,
+      "DEPARTURE_TRANSFER",
+      returnCity.fullName
+    );
+    addBlock(
+      "return",
+      leaving,
+      returnArrival,
+      `Travel to ${returnName}`,
+      `Estimated return window ending ${returnArrival == null ? "" : stamp(returnArrival)}. Check your booking for exact times.`,
+      "RETURN_TRANSIT",
+      returnName
+    );
+  }
+
+  for (let day = 1; day <= daysCount; day++) {
+    const base = (day - 1) * dayMinutes;
+    let availableStart = Math.max(wake, ready - base);
+    const availableEnd = Math.min(
+      preferredEnd,
+      leaveForDeparture == null ? preferredEnd : leaveForDeparture - base
+    );
+    const city = dayPlans[day - 1];
+    if (day > arrivalDayNumber && city?.isTransitionDay && availableStart < availableEnd) {
+      const previousCity = dayPlans[day - 2];
+      const km = haversineDistanceKm(
+        previousCity.latitude,
+        previousCity.longitude,
+        city.latitude,
+        city.longitude
+      );
+      const transferEnd =
+        km == null ? availableEnd : availableStart + fallbackDurationMinutes("CAR", km * 1.25);
+      addBlock(
+        "change-city",
+        base + availableStart,
+        base + Math.min(transferEnd, availableEnd),
+        `Transfer to ${city.cityName}`,
+        km == null
+          ? "Transfer duration is unavailable. Check your transport before adding visits."
+          : `Estimated ground transfer from ${previousCity.cityName}. Confirm the route and departure time.`,
+        "CITY_TRANSFER",
+        city.fullName,
+        "CAR"
+      );
+      availableStart = transferEnd;
+      if (km == null || transferEnd > availableEnd) {
+        timingWarnings.push(
+          `Day ${day}: The transfer to ${city.cityName} needs confirmation. No visits are scheduled in that window.`
         );
       }
-
-      const arrivesOnLabel = returnArrivesNextDay ? "next morning " : "";
-      assumptions.push(
-        `Solved backwards from ${returnName} deadline (${localReqDate} ${trip.requiredReturnTime}): sightseeing ends by ${formatMinutesToTime(lastDaySightseeingCutoffMin)} on Day ${returnDepartDayNumber}; board ${primaryMode.toLowerCase()} by ${formatMinutesToTime(returnLeavingHubMin)} to reach ${returnName} (${arrivesOnLabel}${formatMinutesToTime(Math.max(0, explicitReturnDeadlineMin - contingencyMin))}) with ${contingencyMin}m cushion.`
-      );
     }
-  } else if (explicitDepartureMin != null) {
-    lastDaySightseeingCutoffMin = Math.min(
-      preferredEndMin,
-      explicitDepartureMin - (isFlight ? 150 : 75)
-    );
-    returnLeavingHubMin = explicitDepartureMin;
-  }
-
-  if (
-    trip.isRoundTrip !== false &&
-    !localOnly &&
-    hasExplicitReturnTiming
-  ) {
-    const hubDepMin = returnLeavingHubMin ?? Math.min(20 * 60, preferredEndMin);
-    const arrivalAtReturnMin =
-      returnArrivalClockMin ?? ((hubDepMin + transitDurationMin + localHubTransferMin) % 1440);
-    const transitBlockEnd = returnArrivesNextDay
-      ? Math.min(23 * 60 + 50, hubDepMin + 120)
-      : Math.min(23 * 60 + 50, hubDepMin + Math.min(transitDurationMin, 180));
-
-    addLogistics(returnDepartDayNumber, {
-      candidateId: "anchor:return-transit",
-      title: `${primaryMode} Return: ${destCity} → ${returnName.split(",")[0]}`,
-      description: `Depart ${destCity} ~${formatMinutesToTime(hubDepMin)} (${hubCheckInBufferMin}m boarding buffer prior) to reach ${returnName}${explicitReturnDeadlineMin != null ? ` before your ${trip.requiredReturnTime} deadline` : ""}.`,
-      activityType: "TRANSPORTATION",
-      anchorType: "RETURN_TRANSIT",
-      priority: "MUST_VISIT",
-      locationName: returnName,
-      address: returnName,
-      latitude: trip.returnLat ?? trip.originLat ?? null,
-      longitude: trip.returnLng ?? trip.originLng ?? null,
-      startMinute: Math.max(0, hubDepMin),
-      endMinute: Math.max(hubDepMin + 30, transitBlockEnd),
-      estimatedCost: 0,
-      costBasis: "Booked/estimated under return intercity transport summary.",
-      transportationMode: primaryMode,
-      bookingRequired: ["FLIGHT", "TRAIN", "BUS"].includes(primaryMode),
-      verificationStatus: "ESTIMATED",
-      isLocked: true,
-      isIndoor: true,
+    if (
+      availableStart >= availableEnd &&
+      (day === arrivalDayNumber || day === returnDepartDayNumber)
+    ) {
+      timingWarnings.push(`Day ${day}: Your travel times leave no sightseeing window.`);
+    }
+    windows.set(day, {
+      startMinute: availableStart,
+      endMinute: availableEnd,
+      dayType:
+        day === returnDepartDayNumber
+          ? "DEPARTURE"
+          : day === arrivalDayNumber
+            ? "ARRIVAL"
+            : day < arrivalDayNumber || day > returnDepartDayNumber || city?.isTransitionDay
+              ? "TRANSFER"
+              : "EXPLORE",
     });
-
-    if (returnDepartDayNumber < daysCount) {
-      addLogistics(daysCount, {
-        candidateId: "anchor:return-arrival",
-        title: `Arrive at ${returnName.split(",")[0]} (Before ${trip.requiredReturnTime || formatMinutesToTime(arrivalAtReturnMin)})`,
-        description: `Last-mile transfer from arrival station/hub to ${returnName} allowing ${contingencyMin}m contingency cushion before your commitment.`,
-        activityType: "TRANSPORTATION",
-        anchorType: "RETURN_ARRIVAL",
-        priority: "MUST_VISIT",
-        locationName: returnName,
-        address: returnName,
-        latitude: trip.returnLat ?? trip.originLat ?? null,
-        longitude: trip.returnLng ?? trip.originLng ?? null,
-        startMinute: Math.max(60, (returnArrivalClockMin ?? 480) - localHubTransferMin - contingencyMin),
-        endMinute: Math.max(90, returnArrivalClockMin ?? 480),
-        estimatedCost: 0,
-        costBasis: "Included in local return transfer allowance.",
-        transportationMode: "TAXI",
-        verificationStatus: "ESTIMATED",
-        isLocked: true,
-        isIndoor: true,
-      });
-    }
   }
 
-  // Build structured TransportSegment seeds for database persistence
+  const nights = Math.max(0, returnDepartDayNumber - arrivalDayNumber);
+  const stayReservation = reservations.find((r) => r.entityType === "ACCOMMODATION");
+  const chosenStay =
+    staysData?.results?.find((option) => option.tier === trip.travelStyle) ||
+    staysData?.results?.[0];
+  const baseStay =
+    nights > 0 && trip.includesAccommodation !== false
+      ? {
+          name: stayReservation?.title || "Accommodation to book",
+          address: stayReservation?.detailsJson?.address || null,
+          latitude: null,
+          longitude: null,
+          checkInTime: stayReservation?.detailsJson?.time || null,
+          checkOutTime: null,
+          breakfastIncluded: false,
+          luggageStorage: false,
+          bookingUrl: stayReservation?.referenceUrl || chosenStay?.bookingUrl || null,
+          isConfirmed: Boolean(stayReservation),
+        }
+      : null;
+
+  const travelers = Math.max(1, (trip.adultsCount || 1) + (trip.childrenCount || 0));
+  const currency = trip.currency || "INR";
+  const fareInr = matchedOption
+    ? matchedOption.isPerPerson === false
+      ? matchedOption.estimatedFarePerGroupInr
+      : matchedOption.estimatedFarePerPersonInr * travelers
+    : 0;
   const transportSegmentSeeds = [];
-  if (!localOnly && trip.includesTransport !== false) {
+  function addSegment(legType, from, to, departure, reach, routeFare) {
     transportSegmentSeeds.push({
-      direction: "OUTBOUND",
-      dayNumber: 1,
+      legType,
+      dayNumber:
+        departure == null
+          ? legType === "OUTBOUND"
+            ? 1
+            : daysCount
+          : Math.max(1, dayOf(departure)),
       mode: primaryMode,
-      originName,
-      destinationName: destCity,
-      originLat: trip.originLat ?? null,
-      originLng: trip.originLng ?? null,
-      destinationLat: resolvedDestination?.resolvedLat ?? trip.destinationLat ?? null,
-      destinationLng: resolvedDestination?.resolvedLng ?? trip.destinationLng ?? null,
-      boardingPoint: `${originName.split(",")[0]} ${isFlight ? "Airport" : isTrain ? "Railway Junction" : "Central Hub"}`,
-      droppingPoint: `${destCity} ${isFlight ? "Airport" : isTrain ? "Station" : "Transit Point"}`,
-      checkInLeadMin: hubCheckInBufferMin,
-      departureTime: effectiveOriginDepMin != null ? formatMinutesToTime(effectiveOriginDepMin) : null,
-      arrivalTime: computedArrivalMin != null ? formatMinutesToTime(computedArrivalMin) : null,
-      durationMinutes: transitDurationMin,
-      estimatedFareMinor: BigInt(estFareMinor),
+      originName: from.name,
+      originLat: from.latitude ?? null,
+      originLng: from.longitude ?? null,
+      destinationName: to.name,
+      destinationLat: to.latitude ?? null,
+      destinationLng: to.longitude ?? null,
+      departAtUtc: toInstant(departure),
+      arriveAtUtc: toInstant(reach),
+      timezone: tripZone,
+      checkInLeadMin: hubCheckIn,
+      isOvernight: departure != null && reach != null && dayOf(departure) !== dayOf(reach),
+      estimatedFareMinor: BigInt(convertInrToTripMinor(routeFare || 0, currency)),
+      isPerPerson: false,
       currency,
-      bookingUrl: matchedOption?.bookingUrl || buildDirectionsUrl(originName, destCity, primaryMode),
+      bookingUrl: buildDirectionsUrl(from.name, to.name, primaryMode),
       verificationStatus: "ESTIMATED",
-      isConfirmed: false,
-      alternatives: (transportData?.options || [])
-        .filter((o) => o.mode !== primaryMode && ["FLIGHT", "TRAIN", "BUS", "CAR"].includes(o.mode))
-        .slice(0, 2)
-        .map((o) => ({
-          mode: o.mode,
-          label: o.label,
-          estimatedDurationHours: o.estimatedDurationHours,
-        })),
-      notes: transportData?.disclaimer || "Planning estimate — verify live schedules before booking.",
+      sourceProvider: "ESTIMATE",
+      notes: "Planning window. Confirm the exact service, fare and availability with the operator.",
     });
-
-    if (trip.isRoundTrip !== false) {
-      transportSegmentSeeds.push({
-        direction: "RETURN",
-        dayNumber: returnDepartDayNumber,
-        mode: primaryMode,
-        originName: destCity,
-        destinationName: returnName,
-        originLat: resolvedDestination?.resolvedLat ?? trip.destinationLat ?? null,
-        originLng: resolvedDestination?.resolvedLng ?? trip.destinationLng ?? null,
-        destinationLat: trip.returnLat ?? trip.originLat ?? null,
-        destinationLng: trip.returnLng ?? trip.originLng ?? null,
-        boardingPoint: `${destCity} ${isFlight ? "Airport" : isTrain ? "Station" : "Transit Point"}`,
-        droppingPoint: `${returnName.split(",")[0]} ${isFlight ? "Airport" : isTrain ? "Railway Junction" : "Drop Point"}`,
-        checkInLeadMin: hubCheckInBufferMin,
-        departureTime: returnLeavingHubMin != null ? formatMinutesToTime(returnLeavingHubMin) : null,
-        arrivalTime: returnArrivalClockMin != null ? formatMinutesToTime(returnArrivalClockMin) : null,
-        durationMinutes: transitDurationMin,
-        estimatedFareMinor: BigInt(estFareMinor),
-        currency,
-        bookingUrl: matchedOption?.bookingUrl || buildDirectionsUrl(destCity, returnName, primaryMode),
-        verificationStatus: "ESTIMATED",
-        isConfirmed: false,
-        alternatives: [],
-        notes: explicitReturnDeadlineMin
-          ? `Reverse-scheduled for arrival at ${returnName} by ${trip.requiredReturnTime}.`
-          : "Estimated return window — confirm live departure times.",
-      });
+  }
+  if (!localOnly && trip.includesTransport && estDistanceKm != null) {
+    if (!confirmedOut)
+      addSegment(
+        "OUTBOUND",
+        { name: originName, latitude: trip.originLat, longitude: trip.originLng },
+        destination,
+        outboundStart,
+        arrivalClock == null && outboundStart == null ? null : arrival,
+        fareInr
+      );
+    if (trip.isRoundTrip !== false && !confirmedBack) {
+      addSegment(
+        "RETURN",
+        { ...returnCity, name: returnCity.fullName },
+        returnPoint,
+        leaving,
+        returnArrival,
+        returnCity.fullName === destination.name && !trip.returnLocationName ? fareInr : 0
+      );
     }
   }
 
@@ -581,11 +709,15 @@ export function buildDoorToDoorJourneyPlan({
     localOnly,
     primaryMode,
     estDistanceKm,
-    day1AvailableStartMin,
-    lastDaySightseeingCutoffMin,
+    arrivalDayNumber,
     returnDepartDayNumber,
-    returnArrivesNextDay,
+    returnArrivesNextDay:
+      returnArrival != null && leaving != null && dayOf(returnArrival) > dayOf(leaving),
+    lastDaySightseeingCutoffMin: windows.get(returnDepartDayNumber)?.endMinute,
+    day1AvailableStartMin: windows.get(1)?.startMinute,
+    nights,
     baseStay,
+    windows,
     dayLogistics,
     transportSegmentSeeds,
     timingWarnings,

@@ -54,6 +54,7 @@ const defaultForm = () => {
     endDate,
     flexibleDates: false,
     originDepartureTime: "",
+    arrivalDate: "",
     arrivalTime: "",
     departureTime: "",
     requiredReturnDate: "",
@@ -140,6 +141,7 @@ export const useWizardStore = create(
               endDate: trip.localEndDate || String(trip.endDate).slice(0, 10),
               flexibleDates: trip.flexibleDates ?? false,
               originDepartureTime: trip.originDepartureTime || "",
+              arrivalDate: trip.arrivalDate || "",
               arrivalTime: trip.arrivalTime || "",
               departureTime: trip.departureTime || "",
               requiredReturnDate: trip.requiredReturnDate

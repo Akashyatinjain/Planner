@@ -57,6 +57,7 @@ export async function enqueueItineraryGeneration({
   targetDayNumber = null,
   proposalId = null,
   idempotencyKey = null,
+  timingUpdate,
 }) {
   if (idempotencyKey?.length > 200) throw new BadRequestError("The idempotency key is too long.");
   const requestKey = idempotencyKey
@@ -68,6 +69,7 @@ export async function enqueueItineraryGeneration({
     targetDayNumber,
     requestKey,
     legacyKey: idempotencyKey,
+    timingUpdate,
   });
   if (deduplicated) {
     return { job, deduplicated, mode: job.bullJobId ? "bullmq" : "inline" };

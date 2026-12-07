@@ -37,7 +37,7 @@ export default async function TripItineraryPage({ params }) {
 
   const canEdit = role === "OWNER" || role === "EDITOR";
   const planningNotes = Array.isArray(trip.warnings)
-    ? trip.warnings.filter((warning) => /must-visit|could not fit|closed on the planned date|few matching stops/i.test(warning))
+    ? trip.warnings
     : [];
 
   const serializedDays = trip.days.map((d) => ({
@@ -78,7 +78,10 @@ export default async function TripItineraryPage({ params }) {
         localStartDate: trip.localStartDate,
         localEndDate: trip.localEndDate,
         originDepartureTime: trip.originDepartureTime || "",
+        arrivalDate: trip.arrivalDate || "",
         arrivalTime: trip.arrivalTime || "",
+        timezone: trip.timezone,
+        isRoundTrip: trip.isRoundTrip,
         departureTime: trip.departureTime || "",
         requiredReturnDate: trip.requiredReturnDate
           ? new Date(trip.requiredReturnDate).toISOString().slice(0, 10)

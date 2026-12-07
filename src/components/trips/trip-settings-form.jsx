@@ -38,6 +38,7 @@ export function TripSettingsForm({ trip, role }) {
   const [startDate, setStartDate] = useState(new Date(trip.startDate).toISOString().split("T")[0]);
   const [endDate, setEndDate] = useState(new Date(trip.endDate).toISOString().split("T")[0]);
   const [originDepartureTime, setOriginDepartureTime] = useState(trip.originDepartureTime || "");
+  const [arrivalDate, setArrivalDate] = useState(trip.arrivalDate || "");
   const [arrivalTime, setArrivalTime] = useState(trip.arrivalTime || "");
   const [departureTime, setDepartureTime] = useState(trip.departureTime || "");
   const [requiredReturnDate, setRequiredReturnDate] = useState(
@@ -71,6 +72,7 @@ export function TripSettingsForm({ trip, role }) {
           originName: originName.trim() || trip.originName,
           returnLocationName: returnLocationName.trim() || null,
           originDepartureTime: originDepartureTime || null,
+          arrivalDate: arrivalDate || null,
           arrivalTime: arrivalTime || null,
           departureTime: departureTime || null,
           requiredReturnDate: requiredReturnDate || null,
@@ -290,18 +292,21 @@ export function TripSettingsForm({ trip, role }) {
               requiredReturnDateId="settings-return-date"
               requiredReturnTimeId="settings-return-time"
               originDepartureTime={originDepartureTime}
+              arrivalDate={arrivalDate}
               arrivalTime={arrivalTime}
               departureTime={departureTime}
               requiredReturnDate={requiredReturnDate}
               requiredReturnTime={requiredReturnTime}
-              minReturnDate={startDate}
+              startDate={startDate}
+              endDate={endDate}
+              isRoundTrip={trip.isRoundTrip}
+              timezone={trip.timezone}
               onOriginDepartureChange={setOriginDepartureTime}
+              onArrivalDateChange={setArrivalDate}
               onArrivalChange={setArrivalTime}
               onDepartureChange={setDepartureTime}
               onRequiredReturnDateChange={setRequiredReturnDate}
               onRequiredReturnTimeChange={setRequiredReturnTime}
-              transportModes={trip.transportModes}
-              isSameDay={Boolean(startDate && endDate && startDate === endDate)}
               disabled={!canEdit}
             />
 

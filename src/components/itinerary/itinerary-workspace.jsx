@@ -83,6 +83,7 @@ import { TripCostEstimate } from "@/components/budget/trip-cost-estimate";
 import { WeatherWidget } from "@/components/weather/weather-widget";
 import { EmptyState } from "@/components/empty-state";
 import { AlternativesDialog } from "@/features/itinerary/components/alternatives-dialog";
+import { getTripTimingError } from "@/lib/trip-timing";
 import { ArrivalDepartureBox } from "@/features/trips/components/arrival-departure-box";
 import { apiRequest } from "@/lib/api-client";
 import { detectItineraryConflicts } from "@/lib/ai/schemas";
@@ -403,6 +404,12 @@ function SortableActivityCard({
   );
 }
 
+function formatTravelDate(value, timezone) {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: timezone || "UTC", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+  }).format(new Date(value));
+}
+
 export function ItineraryWorkspace({
   trip,
   initialDays,
@@ -427,6 +434,8 @@ export function ItineraryWorkspace({
   const [regeneratingDay, setRegeneratingDay] = useState(null);
   const [prepareDialogOpen, setPrepareDialogOpen] = useState(false);
   const [originDepartureTime, setOriginDepartureTime] = useState(trip.originDepartureTime || "");
+  const [arrivalDate, setArrivalDate] = useState(trip.arrivalDate || "");
+  const [requiredReturnDate, setRequiredReturnDate] = useState(trip.requiredReturnDate || "");
   const [arrivalTime, setArrivalTime] = useState(trip.arrivalTime || "");
   const [departureTime, setDepartureTime] = useState(trip.departureTime || "");
   const [requiredReturnTime, setRequiredReturnTime] = useState(trip.requiredReturnTime || "");
@@ -436,15 +445,12 @@ export function ItineraryWorkspace({
   const [quickAiBusy, setQuickAiBusy] = useState(false);
   const [quickProposal, setQuickProposal] = useState(null);
 
-  const isSameDayTrip = useMemo(() => {
-    const startKey =
-      trip.localStartDate ||
-      (trip.startDate ? new Date(trip.startDate).toISOString().slice(0, 10) : "");
-    const endKey =
-      trip.localEndDate ||
-      (trip.endDate ? new Date(trip.endDate).toISOString().slice(0, 10) : "");
-    return Boolean(startKey && endKey && startKey === endKey);
-  }, [trip.localStartDate, trip.localEndDate, trip.startDate, trip.endDate]);
+  const startDate = trip.localStartDate || (trip.startDate ? new Date(trip.startDate).toISOString().slice(0, 10) : "");
+  const endDate = trip.localEndDate || (trip.endDate ? new Date(trip.endDate).toISOString().slice(0, 10) : "");
+  const timingIssue = getTripTimingError({
+    startDate, endDate, arrivalDate, originDepartureTime, arrivalTime, departureTime,
+    requiredReturnDate, requiredReturnTime, isRoundTrip: trip.isRoundTrip,
+  });
 
   // Dialog states
   const [activityModalOpen, setActivityModalOpen] = useState(false);
@@ -495,7 +501,7 @@ export function ItineraryWorkspace({
   }
 
   async function pollGenerationJob(jobId) {
-    const deadline = Date.now() + 90_000;
+    const deadline = Date.now() + 300_000;
     while (Date.now() < deadline) {
       const { data } = await apiRequest(`/api/v1/generation-jobs/${jobId}`);
       if (data.job?.status === "COMPLETED") return data.job;
@@ -526,8 +532,8 @@ export function ItineraryWorkspace({
   }
 
   async function handleGenerateFull() {
-    if (isSameDayTrip && arrivalTime && departureTime && departureTime <= arrivalTime) {
-      toast.error("Leaving time must be later than reaching destination time on a single-day trip.");
+    if (timingIssue) {
+      toast.error(timingIssue.message);
       return;
     }
     setPrepareDialogOpen(false);
@@ -537,12 +543,15 @@ export function ItineraryWorkspace({
         method: "POST",
         body: JSON.stringify({
           originDepartureTime: originDepartureTime || null,
+          arrivalDate: arrivalDate || null,
           arrivalTime: arrivalTime || null,
           departureTime: departureTime || null,
-          requiredReturnTime: requiredReturnTime || null,
+          requiredReturnDate: trip.isRoundTrip === false ? null : requiredReturnDate || null,
+          requiredReturnTime: trip.isRoundTrip === false ? null : requiredReturnTime || null,
         }),
       });
-      if (data?.job?.id && data.job.status !== "COMPLETED") {
+      if (!data?.job?.id) throw new Error("Generation did not return a job. Try again.");
+      if (data.job.status !== "COMPLETED") {
         await pollGenerationJob(data.job.id);
       }
       await refreshItineraryFromV1();
@@ -993,8 +1002,12 @@ export function ItineraryWorkspace({
               <span>{trip.originName}</span>
               <ArrowRight className="h-3.5 w-3.5 text-primary" />
               <span>{trip.destinationName}</span>
-              <ArrowRight className="h-3.5 w-3.5 text-primary" />
-              <span>{trip.returnLocationName || trip.originName}</span>
+              {trip.isRoundTrip !== false && (
+                <>
+                  <ArrowRight className="h-3.5 w-3.5 text-primary" />
+                  <span>{trip.returnLocationName || trip.originName}</span>
+                </>
+              )}
             </div>
             {(trip.requiredReturnTime || departureTime) && (
               <Badge variant="outline" className="gap-1 text-[11px]">
@@ -1014,23 +1027,23 @@ export function ItineraryWorkspace({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-1 text-[11px]"
                 >
                   <Train className="h-3 w-3 text-primary" />
-                  <span className="font-medium">{seg.direction}:</span>
+                  <span className="font-medium">{seg.legType === "OUTBOUND" ? "Outbound" : seg.legType === "RETURN" ? "Return" : "Local"}</span>
                   <span>
-                    {seg.mode}
-                    {seg.departureTime ? ` ${seg.departureTime}` : ""}
-                    {seg.checkInLeadMin ? ` (${seg.checkInLeadMin}m buffer)` : ""}
+                    {seg.mode} · {seg.isConfirmed ? "Confirmed" : "Estimate"}
+                    {seg.departAtUtc && " · " + formatTravelDate(seg.departAtUtc, seg.timezone || trip.timezone)}
                   </span>
                 </div>
               ))}
             </div>
           )}
 
-          {planningNotes.length > 0 && (
-            <div className="space-y-1 border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
-              {planningNotes.slice(0, 3).map((note, idx) => (
-                <p key={idx}>• {note}</p>
-              ))}
-            </div>
+          {(planningNotes.length > 0 || trip.assumptions?.length > 0) && (
+            <details className="space-y-2 border-t border-border/60 pt-2 text-muted-foreground">
+              <summary className="cursor-pointer font-medium text-foreground">Planning notes and estimates</summary>
+              <ul className="list-disc space-y-1 pl-4">
+                {[...(trip.assumptions || []), ...planningNotes].map((note, idx) => <li key={idx}>{note}</li>)}
+              </ul>
+            </details>
           )}
         </div>
       )}
@@ -1136,20 +1149,25 @@ export function ItineraryWorkspace({
               originDepartureId="workspace-empty-origin-departure"
               arrivalId="workspace-empty-arrival"
               departureId="workspace-empty-departure"
+              requiredReturnDateId="workspace-empty-return-date"
               requiredReturnTimeId="workspace-empty-return-time"
               originDepartureTime={originDepartureTime}
+              arrivalDate={arrivalDate}
               arrivalTime={arrivalTime}
               departureTime={departureTime}
+              requiredReturnDate={requiredReturnDate}
               requiredReturnTime={requiredReturnTime}
               onOriginDepartureChange={setOriginDepartureTime}
+              onArrivalDateChange={setArrivalDate}
               onArrivalChange={setArrivalTime}
               onDepartureChange={setDepartureTime}
+              onRequiredReturnDateChange={setRequiredReturnDate}
               onRequiredReturnTimeChange={setRequiredReturnTime}
-              transportModes={trip.transportModes}
-              isSameDay={isSameDayTrip}
+              startDate={startDate}
+              endDate={endDate}
+              isRoundTrip={trip.isRoundTrip}
+              timezone={trip.timezone}
               disabled={generating}
-              title="Before Preparing Your Itinerary — Arrival & Leaving Times"
-              description="Enter door-to-door departure, Day 1 destination arrival, leaving time, and any return deadline so stops fit your transit schedule."
             />
           )}
           <EmptyState
@@ -1685,20 +1703,25 @@ export function ItineraryWorkspace({
             originDepartureId="regenerate-dialog-origin-departure"
             arrivalId="regenerate-dialog-arrival"
             departureId="regenerate-dialog-departure"
+            requiredReturnDateId="regenerate-dialog-return-date"
             requiredReturnTimeId="regenerate-dialog-return-time"
             originDepartureTime={originDepartureTime}
+            arrivalDate={arrivalDate}
             arrivalTime={arrivalTime}
             departureTime={departureTime}
+            requiredReturnDate={requiredReturnDate}
             requiredReturnTime={requiredReturnTime}
             onOriginDepartureChange={setOriginDepartureTime}
+            onArrivalDateChange={setArrivalDate}
             onArrivalChange={setArrivalTime}
             onDepartureChange={setDepartureTime}
+            onRequiredReturnDateChange={setRequiredReturnDate}
             onRequiredReturnTimeChange={setRequiredReturnTime}
-            transportModes={trip.transportModes}
-            isSameDay={isSameDayTrip}
+            startDate={startDate}
+            endDate={endDate}
+            isRoundTrip={trip.isRoundTrip}
+            timezone={trip.timezone}
             disabled={generating}
-            title="Transit Schedule Window"
-            description="Day 1 and the final day will be scheduled strictly within these door-to-door arrival and return windows."
           />
           <DialogFooter className="gap-2 sm:gap-0">
             <Button type="button" variant="outline" onClick={() => setPrepareDialogOpen(false)}>
@@ -1707,10 +1730,7 @@ export function ItineraryWorkspace({
             <Button
               type="button"
               onClick={handleGenerateFull}
-              disabled={
-                generating ||
-                Boolean(isSameDayTrip && arrivalTime && departureTime && departureTime <= arrivalTime)
-              }
+              disabled={generating || Boolean(timingIssue)}
               className="gap-2"
             >
               {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}

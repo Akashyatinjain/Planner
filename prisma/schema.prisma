@@ -454,6 +454,7 @@ model Trip {
   flexibleDates         Boolean    @default(false)
   durationDays          Int
   originDepartureTime   String?
+  arrivalDate           String?
   arrivalTime           String?
   departureTime         String?
   requiredReturnDate    String?

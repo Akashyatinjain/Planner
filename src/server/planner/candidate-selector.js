@@ -1,3 +1,4 @@
+import { evaluateOpeningHoursForDate, resolveDayLocalDate } from "./time-scheduler";
 import { haversineDistanceKm } from "@/lib/recommendations";
 
 export function matchesPlaceName(candidate, phrase) {
@@ -27,6 +28,7 @@ export function selectAndClusterCandidates({
   targetDayNumber = null,
   lockedStopCounts = new Map(),
   dayPlans = [],
+  windows,
 }) {
   const avoidTokens = (trip.placesToAvoid || []).map((x) => x.toLowerCase().trim()).filter(Boolean);
   const mustVisitTokens = (trip.mustVisit || []).map((x) => x.toLowerCase().trim()).filter(Boolean);
@@ -127,13 +129,35 @@ export function selectAndClusterCandidates({
     dayNumber: i + 1,
     places: [],
   })).filter((bucket) => !targetDayNumber || bucket.dayNumber === targetDayNumber);
-  const capacity = (bucket) =>
-    Math.max(0, maxPerDay - (lockedStopCounts.get(bucket.dayNumber) || 0));
+  const dates = new Map(buckets.map(({ dayNumber }) => [dayNumber,
+    windows ? resolveDayLocalDate(trip.localStartDate || trip.startDate, dayNumber) : null,
+  ]));
+  const capacity = (bucket) => {
+    const window = windows?.get(bucket.dayNumber);
+    const timeCapacity = window ? Math.max(0, Math.ceil((window.endMinute - window.startMinute) / 90)) : maxPerDay;
+    return Math.max(0, Math.min(maxPerDay, timeCapacity) - (lockedStopCounts.get(bucket.dayNumber) || 0));
+  };
+  function fitsDay(stop, bucket) {
+    const city = dayPlanByNum.get(bucket.dayNumber)?.cityName;
+    if (city && stop.cityName && city.toLowerCase() !== stop.cityName.toLowerCase()) return false;
+    const window = windows?.get(bucket.dayNumber);
+    if (!window) return true;
+    const hours = evaluateOpeningHoursForDate({
+      localDate: dates.get(bucket.dayNumber),
+      openingHoursText: stop.openingHoursText,
+      weeklyClosedDays: stop.weeklyClosedDays,
+    });
+    const duration = Math.min(180, Math.max(30, stop.estimatedDurationMin || 75)) + Math.max(0, stop.queueTimeMin || 0);
+    return hours.isOpenDay && (hours.windows || [[0, 1440]]).some(([open, close]) =>
+      Math.min(close, window.endMinute, stop.visitWindowEnd ?? 1440) -
+      Math.max(open, window.startMinute, stop.visitWindowStart ?? 0) >= duration
+    );
+  }
 
   const assigned = new Set();
   for (const bucket of buckets) {
     const guideStops = scored
-      .filter((stop) => stop.district === bucket.dayNumber)
+      .filter((stop) => stop.district === bucket.dayNumber && fitsDay(stop, bucket))
       .sort(
         (a, b) => Number(b.isMustVisit) - Number(a.isMustVisit) || a.originalOrder - b.originalOrder
       );
@@ -158,8 +182,8 @@ export function selectAndClusterCandidates({
       )
       .find(
         (day) =>
-          day.places.length < capacity(day) ||
-          day.places.some((candidate) => !candidate.isMustVisit)
+          fitsDay(stop, day) && (day.places.length < capacity(day) ||
+          day.places.some((candidate) => !candidate.isMustVisit))
       );
     if (!bucket) break;
     if (bucket.places.length >= capacity(bucket)) {
@@ -178,20 +202,22 @@ export function selectAndClusterCandidates({
       (!stop.district ||
         stop.district > daysCount ||
         daysCount > lastGuideDay ||
-        (targetDayNumber && stop.district !== targetDayNumber))
+        (targetDayNumber && stop.district !== targetDayNumber) ||
+        (windows && !buckets.some((bucket) => bucket.dayNumber === stop.district && fitsDay(stop, bucket))))
   );
   const total = Math.min(
     buckets.reduce((sum, bucket) => sum + capacity(bucket), 0),
     assigned.size + pool.length
   );
-  const baseCount = Math.floor(total / buckets.length);
-  const extraDays = total % buckets.length;
-  for (const [index, bucket] of buckets.entries()) {
+  const activeBuckets = buckets.filter((bucket) => capacity(bucket) > 0);
+  const baseCount = Math.floor(total / Math.max(1, activeBuckets.length));
+  const extraDays = total % Math.max(1, activeBuckets.length);
+  for (const [index, bucket] of activeBuckets.entries()) {
     const plan = dayPlanByNum.get(bucket.dayNumber);
     if (plan?.cityName && !bucket.title) {
       bucket.cityName = plan.cityName;
     }
-    const targetCount = Math.min(capacity(bucket), baseCount + (index < extraDays ? 1 : 0));
+    const targetCount = Math.min(capacity(bucket), windows && total >= activeBuckets.length ? Math.max(1, baseCount + (index < extraDays ? 1 : 0)) : baseCount + (index < extraDays ? 1 : 0));
     while (bucket.places.length < targetCount && pool.length) {
       const anchor = bucket.places[0] || (plan?.latitude != null ? plan : null);
       if (anchor) {
@@ -201,7 +227,9 @@ export function selectAndClusterCandidates({
           return cityBonusA - cityBonusB || nearby(a, anchor) - nearby(b, anchor) || b.selectionScore - a.selectionScore;
         });
       }
-      bucket.places.push(pool.shift());
+      const picked = pool.findIndex((stop) => fitsDay(stop, bucket));
+      if (picked === -1) break;
+      bucket.places.push(...pool.splice(picked, 1));
     }
     bucket.places.sort((a, b) => (a.visitWindowStart ?? 13 * 60) - (b.visitWindowStart ?? 13 * 60));
   }
@@ -211,7 +239,7 @@ export function selectAndClusterCandidates({
   for (const bucket of buckets) {
     bucket.places = bucket.places.map((stop) => {
       const backups = unselected
-        .filter((u) => u.candidateId !== stop.candidateId && (u.isIndoor || u.activityType === stop.activityType))
+        .filter((u) => u.candidateId !== stop.candidateId && fitsDay(u, bucket) && (u.isIndoor || u.activityType === stop.activityType))
         .slice(0, 2)
         .map((u) => ({
           title: u.name,

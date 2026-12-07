@@ -58,13 +58,14 @@ export function calculateDeterministicTripBudget({
   transport = trip.aiMetadata?.pricingInputs?.transport,
   accommodations = trip.accommodations || [],
   transportSegments = trip.transportSegments || [],
+  destinationNights = trip.aiMetadata?.pricingInputs?.destinationNights,
 }) {
   const currency = trip.currency || "INR";
   const adults = Math.max(1, Number(trip.adultsCount || 1));
   const children = Math.max(0, Number(trip.childrenCount || 0));
   const totalTravellers = adults + children;
   const daysCount = Math.max(1, Number(trip.durationDays || days.length || 1));
-  const nights = Math.max(0, daysCount - 1);
+  const nights = destinationNights ?? Math.max(0, daysCount - 1);
   const roomsRequired = Math.max(1, Math.ceil(totalTravellers / 2));
   const style = trip.travelStyle || "STANDARD";
   const recordedStays = accommodations.filter(
@@ -107,7 +108,8 @@ export function calculateDeterministicTripBudget({
       : null);
   const savedFareMinor = (legType) => {
     const segments = transportSegments.filter(
-      (segment) => segment.legType === legType || segment.direction === legType
+      (segment) => (segment.legType === legType || segment.direction === legType) &&
+        (segment.sourceProvider !== "ESTIMATE" || Number(segment.estimatedFareMinor) > 0)
     );
     if (!segments.length) return null;
     return segments.reduce(

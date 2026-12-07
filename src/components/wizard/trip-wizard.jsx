@@ -20,6 +20,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { calculateDurationDays, cn } from "@/lib/utils";
 import { mulMoney } from "@/lib/money";
 import { MAX_ITINERARY_DAYS } from "@/lib/constants";
+import { getTripTimingError } from "@/lib/trip-timing";
 
 const STEPS = [
   { id: 1, title: "Trip Basics" },
@@ -96,21 +97,9 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
         toast.error("Please enter valid departure and return dates.");
         return false;
       }
-      if (
-        form.startDate === form.endDate &&
-        form.arrivalTime &&
-        form.departureTime &&
-        form.departureTime <= form.arrivalTime
-      ) {
-        toast.error("Leaving time must be later than destination arrival time on a single-day trip.");
-        return false;
-      }
-      if (
-        form.requiredReturnDate &&
-        form.startDate &&
-        new Date(form.requiredReturnDate) < new Date(form.startDate)
-      ) {
-        toast.error("Final return deadline date cannot be earlier than departure date.");
+      const timingError = getTripTimingError(form);
+      if (timingError) {
+        toast.error(timingError.message);
         return false;
       }
       if (Number(form.adultsCount) < 1) {
@@ -147,10 +136,11 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
       title: form.title?.trim() || undefined,
       returnLocationName: form.returnLocationName?.trim() || null,
       originDepartureTime: form.originDepartureTime || null,
+      arrivalDate: form.arrivalDate || null,
       arrivalTime: form.arrivalTime || null,
       departureTime: form.departureTime || null,
-      requiredReturnDate: form.requiredReturnDate || null,
-      requiredReturnTime: form.requiredReturnTime || null,
+      requiredReturnDate: form.isRoundTrip ? form.requiredReturnDate || null : null,
+      requiredReturnTime: form.isRoundTrip ? form.requiredReturnTime || null : null,
       status,
     };
 
@@ -159,7 +149,6 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
         method: "PATCH",
         body: JSON.stringify({
           ...payload,
-          totalBudget: totalGroupBudget,
           expectedVersion: draftVersion,
         }),
       });
@@ -198,7 +187,7 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
   }
 
   async function pollGenerationJob(jobId) {
-    const deadline = Date.now() + 90_000;
+    const deadline = Date.now() + 300_000;
     while (Date.now() < deadline) {
       const { data } = await apiRequest(`/api/v1/generation-jobs/${jobId}`, {
         method: "GET",
@@ -251,11 +240,10 @@ export function TripWizard({ prefillParams = {}, initialDraft = null, userDefaul
         body: JSON.stringify({}),
       });
 
-      if (data?.job?.id) {
-        setActiveJob(data.job);
-        if (data.job.status !== "COMPLETED") {
-          await pollGenerationJob(data.job.id);
-        }
+      if (!data?.job?.id) throw new Error("Generation did not return a job. Try again.");
+      setActiveJob(data.job);
+      if (data.job.status !== "COMPLETED") {
+        await pollGenerationJob(data.job.id);
       }
 
       savedGenerationTrip.current = null;

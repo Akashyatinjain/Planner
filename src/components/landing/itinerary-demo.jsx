@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Clock, MapPin, ShieldCheck, Info, Train } from "lucide-react";
+import { Clock, MapPin, Train } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
@@ -19,7 +19,6 @@ const SAMPLE_PROFILES = {
         location: "Devisinghpura, Amer",
         cost: "₹1,000",
         basis: "Estimated composite ticket & audio guide",
-        status: "VERIFIED",
       },
       {
         slot: "Afternoon",
@@ -28,7 +27,6 @@ const SAMPLE_PROFILES = {
         location: "Tulsi Marg, Walled City",
         cost: "₹1,300",
         basis: "Estimated museum entry & nearby thali lunch",
-        status: "VERIFIED",
       },
       {
         slot: "Evening",
@@ -37,7 +35,6 @@ const SAMPLE_PROFILES = {
         location: "Krishna Nagar, Jaipur",
         cost: "₹800",
         basis: "Estimated entry & cab return",
-        status: "ESTIMATED",
       },
     ],
   },
@@ -54,7 +51,6 @@ const SAMPLE_PROFILES = {
         location: "Dhungri Cedar Woods, Manali",
         cost: "₹150",
         basis: "Estimated entry & morning forest walk",
-        status: "VERIFIED",
       },
       {
         slot: "Afternoon",
@@ -63,7 +59,6 @@ const SAMPLE_PROFILES = {
         location: "Old Manali Bridge Road",
         cost: "₹1,200",
         basis: "Estimated meal for 2 travellers",
-        status: "ESTIMATED",
       },
       {
         slot: "Evening",
@@ -72,7 +67,6 @@ const SAMPLE_PROFILES = {
         location: "Vashisht, Kullu Valley",
         cost: "₹1,100",
         basis: "Estimated local cab & evening tea",
-        status: "ESTIMATED",
       },
     ],
   },
@@ -89,7 +83,6 @@ const SAMPLE_PROFILES = {
         location: "Punnamada Jetty, Alappuzha",
         cost: "₹1,200",
         basis: "Estimated shared boat excursion",
-        status: "VERIFIED",
       },
       {
         slot: "Afternoon",
@@ -98,7 +91,6 @@ const SAMPLE_PROFILES = {
         location: "Mullakkal Harbour Kitchen",
         cost: "₹950",
         basis: "Estimated banana-leaf thali for 2",
-        status: "ESTIMATED",
       },
       {
         slot: "Evening",
@@ -107,7 +99,6 @@ const SAMPLE_PROFILES = {
         location: "Mararikulam Shoreline",
         cost: "₹700",
         basis: "Estimated auto-rickshaw loop",
-        status: "ESTIMATED",
       },
     ],
   },
@@ -119,6 +110,9 @@ export function ItineraryDemo() {
 
   return (
     <div className="journey-ticket overflow-hidden rounded-2xl border border-border bg-card shadow-elevated">
+      <p className="px-4 pt-4 text-xs font-medium text-muted-foreground sm:px-6">
+        Example itinerary with illustrative times and costs
+      </p>
       <div className="flex flex-col gap-3 border-b border-dashed border-border bg-muted/45 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <div className="flex flex-wrap gap-2">
           {Object.entries(SAMPLE_PROFILES).map(([key, item]) => (
@@ -184,19 +178,7 @@ export function ItineraryDemo() {
                 <span className="font-editorial text-lg font-bold tabular-nums text-primary">
                   {act.cost}
                 </span>
-                <div className="flex items-center gap-1.5">
-                  <Badge
-                    variant={act.status === "VERIFIED" ? "success" : "accent"}
-                    className="gap-1 text-[10px]"
-                  >
-                    {act.status === "VERIFIED" ? (
-                      <ShieldCheck className="h-3 w-3" />
-                    ) : (
-                      <Info className="h-3 w-3" />
-                    )}
-                    {act.status}
-                  </Badge>
-                </div>
+
               </div>
             </div>
           </div>

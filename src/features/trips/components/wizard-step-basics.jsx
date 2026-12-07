@@ -279,7 +279,7 @@ export function WizardStepBasics({ form, updateForm, durationDays, totalTravelle
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
-          <Label htmlFor="startDate">Departure Date *</Label>
+          <Label htmlFor="startDate">Trip start date *</Label>
           <Input
             id="startDate"
             type="date"
@@ -288,7 +288,7 @@ export function WizardStepBasics({ form, updateForm, durationDays, totalTravelle
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="endDate">Return Date *</Label>
+          <Label htmlFor="endDate">Leave destination on *</Label>
           <Input
             id="endDate"
             type="date"
@@ -306,18 +306,20 @@ export function WizardStepBasics({ form, updateForm, durationDays, totalTravelle
         requiredReturnDateId="wizard-step1-return-date"
         requiredReturnTimeId="wizard-step1-return-time"
         originDepartureTime={form.originDepartureTime || ""}
+        arrivalDate={form.arrivalDate || ""}
         arrivalTime={form.arrivalTime || ""}
         departureTime={form.departureTime || ""}
         requiredReturnDate={form.requiredReturnDate || ""}
         requiredReturnTime={form.requiredReturnTime || ""}
-        minReturnDate={form.startDate || ""}
+        startDate={form.startDate}
+        endDate={form.endDate}
+        isRoundTrip={form.isRoundTrip}
         onOriginDepartureChange={(val) => updateForm({ originDepartureTime: val })}
+        onArrivalDateChange={(value) => updateForm({ arrivalDate: value })}
         onArrivalChange={(val) => updateForm({ arrivalTime: val })}
         onDepartureChange={(val) => updateForm({ departureTime: val })}
         onRequiredReturnDateChange={(val) => updateForm({ requiredReturnDate: val })}
         onRequiredReturnTimeChange={(val) => updateForm({ requiredReturnTime: val })}
-        transportModes={form.transportModes}
-        isSameDay={Boolean(form.startDate && form.endDate && form.startDate === form.endDate)}
       />
 
       <div className="grid gap-3 sm:grid-cols-2">
