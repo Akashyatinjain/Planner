@@ -19,10 +19,10 @@ vi.mock("@/components/collaboration/members-collaboration-client", () => ({
 
 describe("Trip invitation redirects", () => {
   it("builds public invitation links using the configured app origin", () => {
-    vi.stubEnv("APP_URL", "https://tripcraft-ai-dun.vercel.app/");
+    vi.stubEnv("APP_URL", "https://tripcraftwithakash.vercel.app/");
     try {
       expect(getTripInviteUrl("test+token", "http://localhost:3000")).toBe(
-        "https://tripcraft-ai-dun.vercel.app/trips/invite/test%2Btoken"
+        "https://tripcraftwithakash.vercel.app/trips/invite/test%2Btoken"
       );
     } finally {
       vi.unstubAllEnvs();
@@ -30,7 +30,7 @@ describe("Trip invitation redirects", () => {
   });
 
   it("restores the copyable link for a saved invitation when the collaborators page reloads", async () => {
-    vi.stubEnv("APP_URL", "https://tripcraft-ai-dun.vercel.app");
+    vi.stubEnv("APP_URL", "https://tripcraftwithakash.vercel.app");
     const invitation = {
       id: "invite",
       token: "saved-token",
@@ -48,7 +48,7 @@ describe("Trip invitation redirects", () => {
         {
           id: "invite",
           status: "PENDING",
-          inviteUrl: "https://tripcraft-ai-dun.vercel.app/trips/invite/saved-token",
+          inviteUrl: "https://tripcraftwithakash.vercel.app/trips/invite/saved-token",
         },
       ]);
     } finally {

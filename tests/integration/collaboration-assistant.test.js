@@ -83,7 +83,7 @@ describe("Integration: Collaboration, Assistant Proposals & Share/Export", () =>
   });
 
   it("hashes invitation tokens and blocks mismatched user emails on accept", async () => {
-    vi.stubEnv("APP_URL", "https://tripcraft-ai-dun.vercel.app");
+    vi.stubEnv("APP_URL", "https://tripcraftwithakash.vercel.app");
     mockPrisma.tripInvitation.create.mockResolvedValue({
       id: "inv1",
       tripId: "t1",
@@ -101,7 +101,7 @@ describe("Integration: Collaboration, Assistant Proposals & Share/Export", () =>
 
     const createData = mockPrisma.tripInvitation.create.mock.calls[0][0].data;
     expect(createData.tokenHash).toHaveLength(64);
-    expect(new URL(created.inviteUrl).origin).toBe("https://tripcraft-ai-dun.vercel.app");
+    expect(new URL(created.inviteUrl).origin).toBe("https://tripcraftwithakash.vercel.app");
     expect(new URL(created.inviteUrl).pathname).toMatch(/^\/trips\/invite\//);
     expect(sendTripInvitationEmail).toHaveBeenCalledWith({
       to: "friend@example.com",

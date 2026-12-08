@@ -103,7 +103,7 @@ test.describe("TripCraft AI cross-viewport & edge workflow verification", () => 
 
     await page.goto("/download");
     await expect(page.getByRole("heading", { name: /Download & Install TripCraft AI/i })).toBeVisible();
-    await expect(page.getByText(/tripcraft-ai-dun\.vercel\.app/i).first()).toBeVisible();
+    await expect(page.getByText("https://tripcraftwithakash.vercel.app/", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: /Android \(Chrome \/ Edge\)/i })).toBeVisible();
     await expect(page.getByRole("heading", { name: /iPhone & iPad \(Safari\)/i })).toBeVisible();
     await expect(page.getByRole("heading", { name: /Windows & macOS Desktop/i })).toBeVisible();

@@ -22,20 +22,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
-const PRODUCTION_APP_URL = "https://tripcraft-ai-dun.vercel.app/";
+const PRODUCTION_APP_URL = "https://tripcraftwithakash.vercel.app/";
+const PRODUCTION_APP_HOSTNAME = new URL(PRODUCTION_APP_URL).hostname;
 
 export function DownloadAppClient() {
   const { canInstall, isInstalled, isIOS, promptInstall } = usePwaInstall();
   const [copied, setCopied] = useState(false);
 
   async function handleCopyUrl() {
-    const targetUrl =
-      typeof window !== "undefined" && window.location.hostname !== "localhost"
-        ? `${window.location.origin}/`
-        : PRODUCTION_APP_URL;
-
     try {
-      await navigator.clipboard.writeText(targetUrl);
+      await navigator.clipboard.writeText(PRODUCTION_APP_URL);
       setCopied(true);
       toast.success("App link copied to clipboard");
       setTimeout(() => setCopied(false), 2500);
@@ -156,7 +152,7 @@ export function DownloadAppClient() {
           {
             icon: ShieldCheck,
             title: "Always Up to Date",
-            desc: "Connected securely to tripcraft-ai-dun.vercel.app so new destinations, itineraries, and fixes stay synced.",
+            desc: `Connected securely to ${PRODUCTION_APP_HOSTNAME} so new destinations, itineraries, and fixes stay synced.`,
           },
         ].map((item) => (
           <Card key={item.title}>
@@ -190,7 +186,7 @@ export function DownloadAppClient() {
             </CardHeader>
             <CardContent className="space-y-2.5 text-sm text-muted-foreground">
               <p>
-                1. Open <strong className="text-foreground">tripcraft-ai-dun.vercel.app</strong> in
+                1. Open <strong className="text-foreground">{PRODUCTION_APP_HOSTNAME}</strong> in
                 Chrome or Samsung Internet.
               </p>
               <p>
@@ -214,7 +210,7 @@ export function DownloadAppClient() {
             </CardHeader>
             <CardContent className="space-y-2.5 text-sm text-muted-foreground">
               <p>
-                1. Open <strong className="text-foreground">tripcraft-ai-dun.vercel.app</strong> in
+                1. Open <strong className="text-foreground">{PRODUCTION_APP_HOSTNAME}</strong> in
                 Apple Safari on iOS/iPadOS.
               </p>
               <p>
@@ -238,7 +234,7 @@ export function DownloadAppClient() {
             </CardHeader>
             <CardContent className="space-y-2.5 text-sm text-muted-foreground">
               <p>
-                1. Visit <strong className="text-foreground">tripcraft-ai-dun.vercel.app</strong> in
+                1. Visit <strong className="text-foreground">{PRODUCTION_APP_HOSTNAME}</strong> in
                 Chrome, Microsoft Edge, or Safari (macOS Sonoma+).
               </p>
               <p>
